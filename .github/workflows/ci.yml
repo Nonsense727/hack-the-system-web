@@ -1,0 +1,62 @@
+# CI + auto-merge. Push any branch -> tests run on (branch merged with main) -> if green, CI opens a
+# pull request and merges it. Nobody has to approve. Pushes to main only run the tests.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge main into the branch (local only) so the result that lands on main is what gets tested
+        if: github.ref != 'refs/heads/main'
+        run: |
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git merge --no-edit origin/main || { echo "::error::This branch conflicts with main. Run: git pull origin main, fix conflicts, push again."; exit 1; }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - name: Lint, JS syntax and tests (synthetic data, no secrets needed)
+        run: make check PY=python
+
+  automerge:
+    needs: test
+    if: github.ref != 'refs/heads/main' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - name: Open the pull request if needed, then merge the tested commit
+        run: |
+          ahead=$(gh api "repos/$GH_REPO/compare/main...$GITHUB_SHA" --jq .ahead_by)
+          if [ "$ahead" = "0" ]; then echo "Nothing to merge: main already has $GITHUB_SHA"; exit 0; fi
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then
+            gh pr create --head "$BRANCH" --base main --title "Auto-merge: $BRANCH" \
+              --body "Opened by CI after tests passed on $GITHUB_SHA. Merged automatically when green."
+          fi
+          gh pr merge "$BRANCH" --merge --match-head-commit "$GITHUB_SHA"

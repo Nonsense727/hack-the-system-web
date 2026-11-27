@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>{{ui.site.title}}</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/leaflet.css">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/network.css">
+  <script id="mn-messages" type="application/json">{{messages}}</script>
+  <script defer src="/locale.js"></script>
+  <script defer src="/leaflet.js"></script>
+  <script defer src="/app.js"></script>
+  <script defer src="/checks.js"></script>
+  <script defer src="/network.js"></script>
+  <script defer src="/alerts.js"></script>
+  <script defer src="/cells.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell nav">
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="36" height="36">{{ui.site.brand}}</a>
+      <nav aria-label="{{ui.nav.main}}">
+        <a id="map-tab" href="#atlas" aria-current="page">{{ui.tab.atlas}}</a>
+        <a id="alerts-tab" href="#alerts">{{ui.tab.alerts}}</a>
+        <a id="network-tab" href="#network">{{ui.tab.network}}</a>
+        <button id="method-open">{{ui.nav.method}}</button>
+      </nav>
+      <span class="source-mode" id="source-mode" role="status">{{ui.common.loading}}</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div>
+        <div class="title-line"><h1 id="view-title">{{ui.atlas.title}}</h1><button type="button" class="help-button" popovertarget="tab-help">{{ui.help.button}}</button></div>
+        <p id="view-subtitle">{{ui.atlas.subtitle}}</p>
+      </div>
+      <aside class="disclaimer"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 8 15H2zM10 7v4m0 2.6v.4"/></svg><span id="view-disclaimer">{{ui.common.disclaimer}}</span></aside>
+    </section>
+    <div id="error" role="alert" hidden></div>
+    <div id="map-view">
+    <section class="timeline card" aria-label="{{ui.period.select}}">
+      <div class="time-title"><label for="time">{{ui.period.selected}}</label><output id="when" for="time">{{ui.common.missing}}</output></div>
+      <div class="range-wrap"><input id="time" type="range" min="0" max="0" value="0" disabled>
+        <div class="range-ends" aria-hidden="true"><span id="time-first"></span><span id="time-last"></span></div>
+      </div>
+      <div class="time-buttons">
+        <button class="icon-button" id="prev" aria-label="{{ui.period.prev}}" title="{{ui.period.prev}}" disabled>{{ui.icon.prev}}</button>
+        <button class="icon-button" id="next" aria-label="{{ui.period.next}}" title="{{ui.period.next}}" disabled>{{ui.icon.next}}</button>
+      </div>
+    </section>
+    <section id="alert-context" class="card alert-context" aria-label="{{ui.alerts.selected}}" hidden></section>
+    <div class="workspace" id="atlas">
+      <section class="card map-card" aria-labelledby="map-title">
+        <div class="card-head">
+          <h2 id="map-title">{{ui.map.districts}}</h2>
+          <div class="map-layers">
+            <div class="basemap-choice" role="radiogroup" aria-labelledby="basemap-label">
+              <span id="basemap-label">{{ui.map.base}}</span>
+              <label><input type="radio" name="basemap" id="basemap-osm" checked> {{ui.map.osm}}</label>
+              <span aria-hidden="true">{{ui.icon.slash}}</span>
+              <label><input type="radio" name="basemap" id="basemap-borders"> {{ui.map.borders}}</label>
+            </div>
+            <label class="layer-toggle"><input type="checkbox" id="cell-toggle" checked><span class="switch" aria-hidden="true"></span>{{ui.cells.layer}}</label>
+            <label class="layer-toggle"><input type="checkbox" id="flag-toggle" checked><span class="switch" aria-hidden="true"></span>{{ui.parcel.label}}</label>
+          </div>
+        </div>
+        <div class="map-wrap">
+          <div id="map" aria-label="{{ui.map.accessible}}"></div>
+          <div class="map-tools">
+            <button class="map-button" id="zoom-in" aria-label="{{ui.map.zoomIn}}" title="{{ui.map.zoomIn}}">{{ui.icon.plus}}</button>
+            <button class="map-button" id="zoom-out" aria-label="{{ui.map.zoomOut}}" title="{{ui.map.zoomOut}}">{{ui.icon.minus}}</button>
+            <button class="map-button" id="home" aria-label="{{ui.map.home}}" title="{{ui.map.home}}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3H3v5m9-5h5v5M3 12v5h5m4 0h5v-5"/></svg></button>
+          </div>
+          <div class="map-legend" aria-label="{{ui.map.legend}}">
+            <strong>{{ui.rank.score}}</strong><div class="scale-bar" aria-hidden="true"></div>
+            <div class="scale-ends"><span>{{ui.map.zero}}</span><span id="scale-max">{{ui.common.missing}}</span></div>
+            <div class="no-data"><i></i>{{ui.rank.noScore}}</div>
+            <div id="cell-key" hidden><strong>{{ui.cells.legend}}</strong><div class="cell-scale"></div>
+              <div class="scale-ends"><span id="cell-low"></span><span id="cell-high"></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="map-foot"><span class="flag-dot"></span><span id="flag-status" aria-live="polite">{{ui.flags.layer}}</span><button id="more-flags" class="text-button" hidden>{{ui.flags.more}}</button></div>
+        <div class="map-foot cell-foot" id="cell-foot"><i></i><span id="cell-status" role="status">{{ui.cells.loading}}</span></div>
+      </section>
+      <section class="card rank-card" aria-labelledby="rank-title">
+        <div class="card-head"><h2 id="rank-title">{{ui.rank.title}}</h2><span class="count" id="rank-count">{{ui.common.missing}}</span></div>
+        <div class="rank-filters">
+          <label>{{ui.rank.province}} <select id="rank-aimag"><option value="">{{ui.rank.all}}</option></select></label>
+          <label><input type="checkbox" id="rank-within"> {{ui.rank.within}}</label>
+        </div>
+        <div class="rank-scroll"><table>
+          <thead><tr><th scope="col" id="rank-order">{{ui.rank.national}}</th><th scope="col">{{ui.kind.au2}}</th><th scope="col">{{ui.rank.points}}</th></tr></thead>
+          <tbody id="ranks"></tbody>
+        </table><p id="empty-ranking" class="empty" hidden>{{ui.rank.empty}}</p></div>
+      </section>
+    </div>
+    </div>
+    <section id="alerts-view" aria-labelledby="view-title" hidden>
+      <div class="card rank-filters alerts-filters">
+        <label>{{ui.rank.province}} <select id="alerts-aimag"><option value="">{{ui.rank.all}}</option></select></label>
+        <label><input type="checkbox" id="alerts-within"> {{ui.rank.within}}</label>
+      </div>
+      <section class="card live-alerts" aria-labelledby="live-title">
+        <div class="card-head"><h2 id="live-title">{{ui.live.title}}</h2><span id="live-count" class="count" role="status">{{ui.common.loading}}</span></div>
+        <p id="live-as-of" class="as-of" hidden></p><p class="alerts-help" id="live-scope">{{ui.live.scope}}</p>
+        <div id="live-table"></div><p class="empty" id="live-empty" hidden></p>
+        <details id="live-others" hidden><summary id="live-others-title"></summary><div id="live-other-table"></div></details>
+      </section>
+      <section class="card alerts-card" aria-labelledby="alerts-title">
+      <div class="card-head"><h2 id="alerts-title">{{ui.alerts.complete}}</h2><span id="alerts-count" class="count" role="status">{{ui.common.loading}}</span></div>
+      <p class="alerts-help">{{ui.alerts.openHint}}</p>
+      <table class="alert-list">
+        <thead><tr><th scope="col" id="alerts-order">{{ui.rank.national}}</th><th scope="col">{{ui.kind.au2}}</th><th scope="col">{{ui.alerts.finding}}</th></tr></thead>
+        <tbody id="alerts-rows"></tbody>
+      </table>
+      <p class="empty" id="alerts-empty" hidden></p>
+      </section>
+    </section>
+    <section id="network-view" aria-label="{{ui.network.title}}" hidden>
+      <div class="card net-toolbar">
+        <div class="net-search-wrap">
+          <label for="net-search">{{ui.network.search}}</label>
+          <input id="net-search" type="search" placeholder="{{ui.network.placeholder}}" autocomplete="off" aria-controls="net-results" aria-expanded="false">
+          <div id="net-results" aria-label="{{ui.network.results}}" hidden></div>
+        </div>
+        <label for="net-year">{{ui.period.label}}<select id="net-year"><option value="all">{{ui.network.allYears}}</option></select></label>
+        <label class="layer-toggle"><input type="checkbox" id="net-projects" checked><span class="switch" aria-hidden="true"></span>{{ui.network.projectsToggle}}</label>
+      </div>
+      <div class="net-workspace">
+        <section class="card net-figure" aria-labelledby="net-title">
+          <div class="card-head"><h2 id="net-title">{{ui.network.figure}}</h2><span id="net-count" class="net-count" role="status"></span></div>
+          <div class="net-stage">
+            <div id="net-canvas" aria-label="{{ui.network.graphLabel}}"></div>
+            <div id="net-labels" aria-label="{{ui.network.hubLabel}}"></div>
+            <div class="map-tools">
+              <button id="net-in" class="map-button" aria-label="{{ui.network.zoomIn}}" title="{{ui.map.zoomIn}}">{{ui.icon.plus}}</button>
+              <button id="net-out" class="map-button" aria-label="{{ui.network.zoomOut}}" title="{{ui.map.zoomOut}}">{{ui.icon.minus}}</button>
+              <button id="net-fit" class="map-button" aria-label="{{ui.network.home}}" title="{{ui.common.fit}}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3H3v5m9-5h5v5M3 12v5h5m4 0h5v-5"/></svg></button>
+            </div>
+            <span id="net-loading" class="net-status" role="status">{{ui.network.loading}}</span>
+            <span id="net-hover" class="net-hover" hidden></span>
+          </div>
+          <details class="net-signal-picker"><summary>{{ui.network.signalList}}</summary><div id="net-signal-list"></div></details>
+          <div class="net-legend"><span><i class="kind-au2"></i>{{ui.kind.au2}}</span><span><i class="kind-company"></i>{{ui.kind.company}}</span><span><i class="kind-project"></i>{{ui.kind.project}}</span><span><i class="kind-licence"></i>{{ui.kind.licence}}</span><span><i class="kind-signal"></i>{{ui.kind.signal}}</span><span><i class="flag-ring"></i>{{ui.network.flaggedFirm}}</span><span><i class="kind-dual"></i>{{ui.network.dualFirm}}</span></div>
+        </section>
+        <aside class="card net-side" aria-label="{{ui.network.inspect}}">
+          <div class="card-head"><h2 id="net-side-title">{{ui.network.bridges}}</h2><button id="net-clear" class="text-button" hidden>{{ui.common.back}}</button></div>
+          <div id="net-side-scroll"><div id="net-inspector"></div><div id="net-detail-slot"></div></div>
+        </aside>
+      </div>
+      <div class="net-source-note"><strong>{{ui.network.sourcesTitle}}</strong><span>{{ui.network.sources}}</span></div>
+      <p id="net-year-note" class="unit-qa" hidden></p>
+    </section>
+    <div id="map-detail-slot">
+    <section id="detail-panel" class="card detail-panel" aria-labelledby="unit-title">
+      <div class="detail-head"><div><div id="unit-location" class="minor">{{ui.detail.selected}}</div><h2 id="unit-title">{{ui.detail.choose}}</h2><p id="unit-stability" class="unit-stability" hidden></p><p id="unit-qa" class="unit-qa" hidden></p></div>
+        <div class="detail-score"><span>{{ui.rank.score}}</span><strong id="unit-score">{{ui.common.missing}}</strong></div>
+      </div>
+      <div id="unit-explanation" class="unit-explanation" hidden></div>
+      <section id="unit-checks" class="unit-explanation" aria-labelledby="checks-title" hidden>
+        <div class="title-line"><h3 id="checks-title">{{ui.checks.title}}</h3><button type="button" class="help-button" popovertarget="checks-help">{{ui.help.button}}</button></div>
+        <div id="check-rows"></div>
+      </section>
+      <div id="signals" aria-live="polite"></div>
+    </section>
+    </div>
+    <footer>{{ui.site.sources}}</footer>
+  </main>
+  <div id="tab-help" class="help-popover" popover="auto" role="dialog" aria-labelledby="tab-help-title">
+    <div class="title-line"><h2 id="tab-help-title">{{ui.help.button}}</h2><button type="button" class="text-button" popovertarget="tab-help" popovertargetaction="hide">{{ui.common.close}}</button></div>
+    <p id="help-copy">{{ui.help.atlas}}</p><p class="help-disclaimer">{{ui.common.disclaimer}}</p>
+  </div>
+  <div id="checks-help" class="help-popover" popover="auto" role="dialog" aria-labelledby="checks-help-title">
+    <div class="title-line"><h2 id="checks-help-title">{{ui.help.button}}</h2><button type="button" class="text-button" popovertarget="checks-help" popovertargetaction="hide">{{ui.common.close}}</button></div>
+    <p>{{ui.help.checks}}</p><p class="help-disclaimer">{{ui.common.disclaimer}}</p>
+  </div>
+  <dialog id="method">
+    <div class="card-head"><h2 id="method-title">{{ui.atlas.method}}</h2><button id="method-close" class="icon-button" aria-label="{{ui.common.close}}">{{ui.icon.close}}</button></div>
+    <div id="map-method" class="method-body">
+      <p><strong>{{ui.common.disclaimerSentence}}</strong> {{ui.method.purpose}}</p>
+      <h3>{{ui.method.scoreTitle}}</h3><p id="method-score"></p>
+      <p>{{ui.method.rank}}</p>
+      <p>{{ui.method.stability}}</p>
+      <p>{{ui.method.grey}}</p>
+      <h3>{{ui.method.projectTitle}}</h3><p>{{ui.method.project}}</p>
+      <h3>{{ui.method.splitTitle}}</h3><p>{{ui.method.split}}</p>
+      <h3>{{ui.method.purposeTitle}}</h3><p>{{ui.method.purposes}}</p>
+      <h3>{{ui.method.cellTitle}}</h3><p>{{ui.method.cells}}</p>
+    </div>
+    <div id="alerts-method" class="method-body" hidden>
+      <h3>{{ui.method.liveTitle}}</h3><p>{{ui.method.live}}</p>
+      <h3>{{ui.method.alertOrderTitle}}</h3><p>{{ui.method.alertOrder}}</p>
+      <h3>{{ui.method.localTitle}}</h3><p>{{ui.method.local}}</p>
+      <h3>{{ui.method.alertMapTitle}}</h3><p>{{ui.method.alertMap}}</p>
+    </div>
+    <div id="network-method" class="method-body" hidden>
+      <h3>{{ui.method.nodeTitle}}</h3><p>{{ui.method.nodes}}</p>
+      <h3>{{ui.method.edgeTitle}}</h3><p>{{ui.method.edges}}</p>
+      <h3>{{ui.kind.licence}}</h3><p>{{ui.method.licences}}</p>
+      <h3>{{ui.method.yearTitle}}</h3><p>{{ui.method.years}}</p>
+    </div>
+  </dialog>
+</body>
+</html>

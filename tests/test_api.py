@@ -1,0 +1,169 @@
+"""HTTP tests for the dashboard endpoints and the flexible /api/v1 API (synthetic bundle)."""
+from __future__ import annotations
+
+import json
+
+
+# ------------------------------------------------------------------------------- dashboard + static
+def test_index_page_renders_with_messages(client):
+    status, headers, body = client.get("/")
+    text = body.decode()
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    assert '<script id="mn-messages"' in text and "{{" not in text
+
+
+def test_static_assets_and_path_traversal(client):
+    for path in ("/app.js", "/app.css", "/leaflet.js", "/leaflet.css", "/cosmos-3.6.1.min.js", "/icon.svg"):
+        assert client.get(path)[0] == 200, path
+    assert client.get("/app.js")[1]["Content-Type"] == "text/javascript"
+    for path in ("/../server/app.py", "/%2e%2e/server/app.py", "/missing.js", "/index.html"):
+        assert client.get(path)[0] == 404, path
+
+
+def test_catalog(client):
+    cat = client.json("/api/catalog")
+    assert cat["periods"] == ["2023", "2024", "2024-05"]
+    assert cat["demo"] is False and set(cat["places"]) == {"01101", "01102", "04101"}
+    assert cat["max_risk"] == 9.0 and cat["disclaimer"]
+
+
+def test_period_ranking_is_sorted_with_stability(client):
+    rows = client.json("/api/period?period=2024&view=published")
+    assert [r["au2"] for r in rows] == ["01101", "01102", "04101"]
+    assert rows[0]["stability"]["robust"] is True
+
+
+def test_detail_uses_precomputed_wording(client):
+    d = client.json("/api/detail?period=2024&au2=01101&view=published")
+    ids = [s["id"] for s in d["signals"]]
+    assert ids[:2] == ["S1_allocation_spike", "S10a_plan_conflict"]
+    s1 = d["signals"][0]
+    assert s1["contributed"] and s1["sentence"].startswith("Жишээ") and s1["caveat"]
+    assert s1["period"] == "2024-05" and s1["published_name"] == "Жишээ дохио"
+    assert d["campaigns"] and d["campaigns"][0]["caveat"] == "Жишээ кампанит ажлын анхааруулга"
+    assert d["explanation"]["headline"] and d["stability"]["top10_freq"] == 0.9
+    lic = next(s for s in d["signals"] if s["id"] == "S11a_licence_protected")
+    assert lic["licence_codes"] == ["MV-000123"]
+
+
+def test_dashboard_input_validation(client):
+    assert client.json("/api/detail?period=20x&au2=01101", 400)["error_key"] == "error.period"
+    assert client.json("/api/detail?period=2024&au2=abc", 400)["error_key"] == "error.place"
+    assert client.json("/api/flags?period=2024&au2=01101&offset=-1", 400)["error_key"] == "error.offset"
+    assert client.json("/api/flags?period=2024&au2=01101&signal_id=DROP", 400)["error_key"] == "error.signal"
+    assert client.json("/api/nope", 404)["error_key"] == "error.page"
+
+
+def test_flags_paging_and_filters(client):
+    page = client.json("/api/flags?period=2024&au2=01101")
+    assert page["total"] == 6 and page["mapped"] == 5 and page["next"] is None
+    assert all(f["geometry"]["type"] == "Polygon" for f in page["features"])
+    only = client.json("/api/flags?period=2024-05&au2=01101&signal_id=S1_allocation_spike")
+    assert only["total"] == 3 and {f["properties"]["parcel_id"] for f in only["features"]} == {"10001", "10002", "10003"}
+
+
+def test_cell_layer_and_cell_flags(client):
+    layer = client.json("/api/cells?period=2024")
+    assert layer["available"] and len(layer["features"]) == 3 and layer["max_n6"] == 25
+    cell = next(f["properties"]["cell_id"] for f in layer["features"] if f["properties"]["au2"] == "01101")
+    page = client.json(f"/api/flags?period=2024-05&au2=01101&signal_id=S12_new_cluster&cell={cell}")
+    assert [f["properties"]["parcel_id"] for f in page["features"]] == ["20001"]
+
+
+def test_checks_order_and_sources(client):
+    rows = client.json("/api/checks?period=2024&au2=01101")
+    assert [r["mode"] for r in rows] == ["auto", "manual"] and rows[0]["sources"] == ["egazar"]
+
+
+def test_alerts_graph_boundaries_use_etags(client):
+    for route in ("alerts", "graph", "boundaries"):
+        status, headers, body = client.get(f"/api/{route}")
+        assert status == 200 and headers.get("ETag"), route
+        assert client.get(f"/api/{route}", {"If-None-Match": headers["ETag"]})[0] == 304, route
+    alerts = client.json("/api/alerts")
+    assert len(alerts["rows"]) == 3 and alerts["live"]["as_of"].startswith("2026-01-10")
+    assert alerts["rows"][0]["annual_stability"]["robust"] is True
+    graph = client.json("/api/graph")
+    assert {n["kind"] for n in graph["nodes"]} >= {"au2", "company", "signal"}
+
+
+# ---------------------------------------------------------------------------------- /api/v1
+def test_v1_index_meta_schema_docs(client):
+    index = client.json("/api/v1")
+    assert index["docs"] == "/api/v1/docs"
+    assert client.json("/api/v1/meta")["backend_commit"] == "fixture"
+    assert "signals" in client.json("/api/v1/datasets")["datasets"]
+    status, headers, body = client.get("/api/v1/docs")
+    assert status == 200 and b"top_districts" in body and b"flags" in body
+
+
+def test_dataset_select_filter_order_limit(client):
+    r = client.json("/api/v1/datasets/signals?select=au2,period,zscore&zscore=gte.3&order=-zscore,au2&limit=2")
+    assert r["columns"] == ["au2", "period", "zscore"] and r["count"] == 2
+    assert r["rows"][0]["zscore"] >= r["rows"][1]["zscore"] >= 3
+    assert r["total"] > 2
+
+
+def test_dataset_in_like_isnull_and_plain_equality(client):
+    assert client.json("/api/v1/datasets/places?au2=in.01101,04101")["total"] == 2
+    assert client.json("/api/v1/datasets/places?au2_name=like.*сум*")["total"] == 1
+    assert client.json("/api/v1/datasets/flags?geometry=is.null&count=false&limit=50")["count"] == 3
+    assert "total" not in client.json("/api/v1/datasets/places?count=false")
+    assert client.json("/api/v1/datasets/places?au2=01102")["rows"][0]["au2_name"] == "Жишээ дүүрэг Б"
+
+
+def test_dataset_rejects_unsafe_or_bad_input(client):
+    for path in ("/api/v1/datasets/places?select=au2;DROP TABLE risk", "/api/v1/datasets/places?nope=eq.1",
+                 "/api/v1/datasets/places?order=-nope", "/api/v1/datasets/places?limit=0",
+                 "/api/v1/datasets/places?limit=99999", "/api/v1/datasets/signals?zscore=gte.abc",
+                 "/api/v1/datasets/flags?geometry=is.maybe", "/api/v1/datasets/places?format=xml"):
+        assert "error" in client.json(path, 400), path
+    assert "error" in client.json("/api/v1/datasets/nope", 404)
+    assert "error" in client.json("/api/v1/whatever", 404)
+
+
+def test_dataset_csv(client):
+    status, headers, body = client.get("/api/v1/datasets/places?select=au2,au2_name&format=csv")
+    assert status == 200 and headers["Content-Type"].startswith("text/csv")
+    assert body.decode().splitlines()[0] == "au2,au2_name" and len(body.decode().splitlines()) == 4
+
+
+def test_every_query_file_runs(client):
+    queries = client.json("/api/v1/queries")
+    assert {q["name"] for q in queries} >= {"top_districts", "district_timeline", "flag_points"}
+    for q in queries:
+        required = {p: "01101" for p, meta in q["params"].items() if meta["default"] is None}
+        query = "&".join(f"{k}={v}" for k, v in required.items())
+        r = client.json(f"/api/v1/queries/{q['name']}" + (f"?{query}" if query else ""))
+        assert "rows" in r, q["name"]
+    top = client.json("/api/v1/queries/top_districts?period=2024&limit=2")
+    assert [row["au2"] for row in top["rows"]] == ["01101", "01102"]
+
+
+def test_query_parameter_validation(client):
+    assert "error" in client.json("/api/v1/queries/top_districts?limit=ten", 400)
+    assert "error" in client.json("/api/v1/queries/top_districts?drop=1", 400)
+    assert "error" in client.json("/api/v1/queries/district_timeline", 400)          # au2 is required
+    assert "error" in client.json("/api/v1/queries/..%2Fsecret", 404)
+
+
+def test_files_endpoint(client):
+    geo = client.json("/api/v1/files/boundaries.geojson")
+    assert geo["type"] == "FeatureCollection" and len(geo["features"]) == 3
+    assert "error" in client.json("/api/v1/files/manifest.json", 404)
+
+
+def test_cors_only_for_local_origins(client):
+    _, headers, _ = client.get("/api/v1/meta", {"Origin": "http://localhost:5173"})
+    assert headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+    _, headers, _ = client.get("/api/v1/meta", {"Origin": "https://evil.example"})
+    assert "Access-Control-Allow-Origin" not in headers
+
+
+def test_missing_bundle_is_a_clear_503(monkeypatch, client):
+    import pathlib
+
+    from server import data as D
+    monkeypatch.setattr(D, "DATA", pathlib.Path("/nonexistent/v1"))
+    body = client.json("/api/v1/meta", 503)
+    assert "make pull" in body["error"] and json.dumps(body)

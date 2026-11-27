@@ -1,0 +1,210 @@
+"""Local HTTP server: the dashboard (web/), its endpoints (/api/<route>) and the flexible API (/api/v1/...).
+
+Run: python -m server [--port 8765]   then open http://127.0.0.1:8765/ and http://127.0.0.1:8765/api/v1/docs
+Binds to 127.0.0.1 only. CORS is allowed for localhost origins, so a separate dev server
+(Vite, Next, ...) on another port can call this API.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import mimetypes
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from server import dashboard as B
+from server import data as D
+from server import docs
+from server import query as Q
+from server.i18n import WEB, index_page, messages, ui
+
+# Root URLs used by web/index.html for vendored libraries.
+ALIASES = {"/cosmos-3.6.1.min.js": "vendor/cosmos-3.6.1/cosmos.min.js", "/leaflet.js": "vendor/leaflet/leaflet.js",
+           "/leaflet.css": "vendor/leaflet/leaflet.css"}
+LOCAL_ORIGIN = re.compile(r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\Z")
+DASHBOARD = {"catalog", "period", "detail", "flags", "cells", "checks"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ew-web/1"
+
+    # ------------------------------------------------------------------ replies
+    def reply(self, status, body, mime="application/json", cache="no-store", etag=None):
+        if mime == "application/json" and not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=str).encode()
+        zipped = len(body) > 8192 and "gzip" in self.headers.get("Accept-Encoding", "")
+        if zipped:
+            body = gzip.compress(body, compresslevel=3)
+        self.send_response(status)
+        self.send_header("Content-Type", mime + ("; charset=utf-8" if mime == "application/json" else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding, Origin")
+        origin = self.headers.get("Origin", "")
+        if LOCAL_ORIGIN.fullmatch(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Expose-Headers", "ETag")
+        if etag:
+            self.send_header("ETag", etag)
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def snapshot(self, scope, load, mime="application/json"):
+        etag = D.etag(scope)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "private, no-cache")
+            self.end_headers()
+            return None
+        return self.reply(200, load(), mime, cache="private, no-cache", etag=etag)
+
+    def dashboard_error(self, status, key):
+        return self.reply(status, {"error": ui(key), "error_key": key})
+
+    def do_OPTIONS(self):  # CORS preflight from a local dev server
+        self.send_response(204)
+        origin = self.headers.get("Origin", "")
+        if LOCAL_ORIGIN.fullmatch(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "If-None-Match, Content-Type")
+        self.end_headers()
+
+    # ------------------------------------------------------------------ routing
+    def do_GET(self):
+        url = urlsplit(self.path)
+        path, params = url.path, parse_qs(url.query, keep_blank_values=True)
+        try:
+            if path == "/api/v1" or path.startswith("/api/v1/"):
+                return self.api_v1(path.rstrip("/"), params)
+            if path.startswith("/api/"):
+                return self.api_dashboard(path.removeprefix("/api/"), params)
+            return self.static(path)
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+        except D.MissingData as error:
+            return self.reply(503, {"error": str(error), "error_key": "error.read"})
+        except Q.BadRequest as error:
+            return self.reply(400, {"error": str(error)})
+        except (Q.NotFound, KeyError) as error:
+            return self.reply(404, {"error": str(error).strip("'")})
+        except Exception as error:  # noqa: BLE001
+            print(f"error {path}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            return self.reply(503, {"error": "read error", "error_key": "error.read"})
+
+    def static(self, path):
+        if path == "/":
+            return self.reply(200, index_page(), "text/html; charset=utf-8")
+        if path == "/i18n/mn.json":
+            return self.reply(200, messages())
+        rel = ALIASES.get(path, unquote(path).lstrip("/"))
+        target = (WEB / rel).resolve()
+        if WEB.resolve() not in target.parents or not target.is_file() or target.name == "index.html":
+            return self.reply(404, {"error": "not found"})
+        mime = "text/javascript" if target.suffix == ".js" else (mimetypes.guess_type(target.name)[0]
+                                                                  or "application/octet-stream")
+        return self.reply(200, target.read_bytes(), mime, cache="no-cache")
+
+    def api_dashboard(self, route, params):
+        one = lambda key, default="": params.get(key, [default])[-1]  # noqa: E731
+        if route == "boundaries":
+            return self.snapshot("boundaries", lambda: D.raw("boundaries.geojson"))
+        if route == "graph":
+            return self.snapshot("graph", lambda: D.raw("graph.json"))
+        if route == "alerts":
+            return self.snapshot("alerts", lambda: _with(B.alerts))
+        if route not in DASHBOARD:
+            return self.dashboard_error(404, "error.page")
+        period, code = one("period"), one("au2")
+        if route != "catalog" and not B.PERIOD.fullmatch(period):
+            return self.dashboard_error(400, "error.period")
+        if route == "cells":
+            return self.reply(200, B.cell_layer(period))
+        if route in ("detail", "flags", "checks") and not B.AU2.fullmatch(code):
+            return self.dashboard_error(400, "error.place")
+        if route == "checks":
+            return self.snapshot(f"checks-{code}-{period}", lambda: _with(B.district_checks, code, period))
+        with D.connect() as db:
+            if route == "catalog":
+                return self.reply(200, B.catalog(db))
+            if route == "period":
+                return self.reply(200, B.ranking(db, period))
+            if route == "detail":
+                return self.reply(200, B.signal_detail(db, period, code))
+            offset = one("offset", "0")
+            if not re.fullmatch(r"[0-9]{1,9}", offset):
+                return self.dashboard_error(400, "error.offset")
+            signal_id = one("signal_id") or None
+            if signal_id and not re.fullmatch(r"S[0-9]+[a-z]?_[a-z0-9_]+", signal_id):
+                return self.dashboard_error(400, "error.signal")
+            cell = params.get("cell", [None])[-1]
+            if cell is not None:
+                if not re.fullmatch(r"[a-f0-9]{32}", cell) or signal_id != "S12_new_cluster":
+                    return self.dashboard_error(400, "error.cell")
+                return self.reply(200, B.cell_flags(db, period, code, cell, int(offset)))
+            return self.reply(200, B.flags(db, period, code, int(offset), signal_id))
+
+    def api_v1(self, path, params):
+        parts = path.split("/")[3:]          # "", "api", "v1", ...
+        fmt = params.get("format", ["json"])[-1]
+        if fmt not in ("json", "csv"):
+            raise Q.BadRequest("format must be json or csv")
+        if not parts:
+            return self.reply(200, {"version": D.VERSION, "docs": "/api/v1/docs", "meta": "/api/v1/meta",
+                                    "datasets": "/api/v1/datasets", "queries": "/api/v1/queries",
+                                    "files": [f"/api/v1/files/{n}" for n in D.schema()["files"]]})
+        head, rest = parts[0], parts[1:]
+        if head == "docs" and not rest:
+            return self.reply(200, docs.page(), "text/html; charset=utf-8")
+        if head == "meta" and not rest:
+            return self.reply(200, D.manifest())
+        if head == "datasets" and not rest:
+            return self.reply(200, D.schema())
+        if head == "queries" and not rest:
+            return self.reply(200, Q.list_queries())
+        if head == "files" and len(rest) == 1:
+            name = rest[0]
+            mime = "application/geo+json" if name.endswith(".geojson") else "application/json"
+            return self.snapshot(f"file-{name}", lambda: D.raw(name), mime)
+        if head in ("datasets", "queries") and len(rest) == 1:
+            with D.connect() as db:
+                payload = (Q.dataset_query if head == "datasets" else Q.run_query)(
+                    db, rest[0], {k: v for k, v in params.items() if k != "format"})
+            if fmt == "csv":
+                return self.reply(200, Q.to_csv(payload), "text/csv; charset=utf-8")
+            return self.reply(200, payload)
+        raise Q.NotFound(f"no route {path} — see /api/v1/docs")
+
+
+def _with(function, *args):
+    with D.connect() as db:
+        return function(db, *args)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Land early-warning web server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        try:
+            m = D.manifest()
+            state = f"data {m['version']} generated {m['generated_at']}"
+        except D.MissingData as error:
+            state = str(error)
+        print(f"http://{args.host}:{server.server_port}/   API docs: /api/v1/docs   ({state})", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

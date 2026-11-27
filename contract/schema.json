@@ -1,0 +1,531 @@
+{
+ "version": "v1",
+ "datasets": {
+  "places": {
+   "file": "places.parquet",
+   "description": "Administrative units: aimag/capital (au1) and soum/district (au2). Join key for everything.",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "au1",
+     "type": "VARCHAR",
+     "description": "3-digit aimag/capital code (011 = Ulaanbaatar)"
+    },
+    {
+     "name": "au1_name",
+     "type": "VARCHAR",
+     "description": "Aimag or capital name (Mongolian)"
+    },
+    {
+     "name": "au2_name",
+     "type": "VARCHAR",
+     "description": "Soum or district name (Mongolian)"
+    }
+   ]
+  },
+  "risk": {
+   "file": "risk.parquet",
+   "description": "Early-warning risk score per soum/district and period: sum of weight × clip(z, 0, 6) over signals.",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "au1",
+     "type": "VARCHAR",
+     "description": "Aimag code"
+    },
+    {
+     "name": "au1_name",
+     "type": "VARCHAR",
+     "description": "Aimag name"
+    },
+    {
+     "name": "au2_name",
+     "type": "VARCHAR",
+     "description": "Soum/district name"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "risk",
+     "type": "DOUBLE",
+     "description": "Risk score (higher = more unusual; not proof of wrongdoing)"
+    },
+    {
+     "name": "n_signals",
+     "type": "BIGINT",
+     "description": "Number of signals that contributed"
+    },
+    {
+     "name": "top_signals",
+     "type": "VARCHAR",
+     "description": "JSON list of contributing signals: signal_id, period, reason, contrib, parcel_ids, ..."
+    }
+   ]
+  },
+  "explanations": {
+   "file": "explanations.parquet",
+   "description": "Plain-language Mongolian explanation for each risk row.",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "headline",
+     "type": "VARCHAR",
+     "description": "One-line summary"
+    },
+    {
+     "name": "bullets",
+     "type": "VARCHAR",
+     "description": "JSON list of explanation sentences"
+    },
+    {
+     "name": "checklist",
+     "type": "VARCHAR",
+     "description": "JSON list of what to check"
+    },
+    {
+     "name": "text_md",
+     "type": "VARCHAR",
+     "description": "Full explanation as Markdown"
+    }
+   ]
+  },
+  "stability": {
+   "file": "stability.parquet",
+   "description": "How stable a district's rank is when signal weights are perturbed (robustness check).",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "base_rank",
+     "type": "DOUBLE",
+     "description": "Rank with the published weights"
+    },
+    {
+     "name": "top10_freq",
+     "type": "DOUBLE",
+     "description": "Share of weight perturbations in which the district stays in the top 10"
+    },
+    {
+     "name": "robust",
+     "type": "BOOLEAN",
+     "description": "True if the ranking is robust to weight changes"
+    }
+   ]
+  },
+  "alerts": {
+   "file": "alerts.parquet",
+   "description": "Current strongest alerts (latest periods), one row per district × signal, with Mongolian text.",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "au1_name",
+     "type": "VARCHAR",
+     "description": "Aimag name"
+    },
+    {
+     "name": "au2_name",
+     "type": "VARCHAR",
+     "description": "Soum/district name"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "signal_id",
+     "type": "VARCHAR",
+     "description": "Signal id, e.g. S1_allocation_spike"
+    },
+    {
+     "name": "signal_name",
+     "type": "VARCHAR",
+     "description": "Signal name (Mongolian)"
+    },
+    {
+     "name": "zscore",
+     "type": "DOUBLE",
+     "description": "Robust z-score"
+    },
+    {
+     "name": "value",
+     "type": "DOUBLE",
+     "description": "Measured value"
+    },
+    {
+     "name": "baseline",
+     "type": "DOUBLE",
+     "description": "Expected value"
+    },
+    {
+     "name": "sentence",
+     "type": "VARCHAR",
+     "description": "Mongolian sentence describing the alert"
+    },
+    {
+     "name": "strength",
+     "type": "VARCHAR",
+     "description": "Strength word (Mongolian)"
+    },
+    {
+     "name": "when",
+     "type": "VARCHAR",
+     "description": "Human-readable period (Mongolian)"
+    },
+    {
+     "name": "checklist",
+     "type": "VARCHAR",
+     "description": "JSON list of checks"
+    },
+    {
+     "name": "caveat",
+     "type": "VARCHAR",
+     "description": "Limitations of this signal"
+    },
+    {
+     "name": "parcel_ids",
+     "type": "VARCHAR",
+     "description": "JSON list of example parcel ids"
+    }
+   ]
+  },
+  "alerts_live": {
+   "file": "alerts_live.parquet",
+   "description": "Provisional alerts for the current, unfinished month (projected; not scored).",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "au1_name",
+     "type": "VARCHAR",
+     "description": "Aimag name"
+    },
+    {
+     "name": "au2_name",
+     "type": "VARCHAR",
+     "description": "Soum/district name"
+    },
+    {
+     "name": "month",
+     "type": "VARCHAR",
+     "description": "YYYY-MM"
+    },
+    {
+     "name": "days_elapsed",
+     "type": "BIGINT",
+     "description": "Days of the month covered"
+    },
+    {
+     "name": "count_so_far",
+     "type": "BIGINT",
+     "description": "Allocations so far"
+    },
+    {
+     "name": "projected",
+     "type": "DOUBLE",
+     "description": "Projected month total"
+    },
+    {
+     "name": "baseline",
+     "type": "DOUBLE",
+     "description": "Expected month total"
+    },
+    {
+     "name": "zscore",
+     "type": "DOUBLE",
+     "description": "Robust z-score"
+    },
+    {
+     "name": "weekend_share",
+     "type": "DOUBLE",
+     "description": "Share of allocations recorded on weekends"
+    },
+    {
+     "name": "top_landuse",
+     "type": "VARCHAR",
+     "description": "Most common land use"
+    },
+    {
+     "name": "parcel_ids",
+     "type": "VARCHAR",
+     "description": "JSON list of example parcel ids"
+    },
+    {
+     "name": "sentence",
+     "type": "VARCHAR",
+     "description": "Mongolian sentence"
+    },
+    {
+     "name": "strength",
+     "type": "VARCHAR",
+     "description": "Strength word"
+    },
+    {
+     "name": "as_of",
+     "type": "VARCHAR",
+     "description": "Data cut-off timestamp"
+    }
+   ]
+  },
+  "checks": {
+   "file": "checks.parquet",
+   "description": "Check-bots: for each alert, what was verified automatically and drafted information requests.",
+   "columns": [
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "check_id",
+     "type": "VARCHAR",
+     "description": "Check id"
+    },
+    {
+     "name": "signal_id",
+     "type": "VARCHAR",
+     "description": "Related signal"
+    },
+    {
+     "name": "title",
+     "type": "VARCHAR",
+     "description": "Check title (Mongolian)"
+    },
+    {
+     "name": "mode",
+     "type": "VARCHAR",
+     "description": "auto | partial | manual"
+    },
+    {
+     "name": "status",
+     "type": "VARCHAR",
+     "description": "Result status"
+    },
+    {
+     "name": "result_text",
+     "type": "VARCHAR",
+     "description": "Result description"
+    },
+    {
+     "name": "sources",
+     "type": "VARCHAR",
+     "description": "JSON list of source references"
+    },
+    {
+     "name": "request_md",
+     "type": "VARCHAR",
+     "description": "Drafted information request (Markdown) when data is not public"
+    }
+   ]
+  },
+  "signals": {
+   "file": "signals.parquet",
+   "description": "Every measured signal value (all districts, all periods). Wording is precomputed in Mongolian.",
+   "columns": [
+    {
+     "name": "signal_id",
+     "type": "VARCHAR",
+     "description": "Signal id"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "value",
+     "type": "DOUBLE",
+     "description": "Measured value"
+    },
+    {
+     "name": "baseline",
+     "type": "DOUBLE",
+     "description": "Expected value from history/peers"
+    },
+    {
+     "name": "zscore",
+     "type": "DOUBLE",
+     "description": "Robust z-score (>= 3 is unusual)"
+    },
+    {
+     "name": "n",
+     "type": "BIGINT",
+     "description": "Sample size"
+    },
+    {
+     "name": "evidence",
+     "type": "VARCHAR",
+     "description": "JSON evidence (reason, parcel_ids, zones, licences, ...)"
+    },
+    {
+     "name": "sentence",
+     "type": "VARCHAR",
+     "description": "Precomputed Mongolian sentence (may be null)"
+    },
+    {
+     "name": "caveat",
+     "type": "VARCHAR",
+     "description": "Precomputed caveat"
+    }
+   ]
+  },
+  "flags": {
+   "file": "flags.parquet",
+   "description": "Parcel-level flags behind each signal, with map geometry (GeoJSON) and a representative point.",
+   "columns": [
+    {
+     "name": "parcel_id",
+     "type": "VARCHAR",
+     "description": "Cadastral parcel id (digits) or null"
+    },
+    {
+     "name": "licence_code",
+     "type": "VARCHAR",
+     "description": "Mineral licence code (S11a) or null"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "signal_id",
+     "type": "VARCHAR",
+     "description": "Signal id"
+    },
+    {
+     "name": "reason",
+     "type": "VARCHAR",
+     "description": "Raw reason text"
+    },
+    {
+     "name": "description",
+     "type": "VARCHAR",
+     "description": "Mongolian description of why this parcel is flagged"
+    },
+    {
+     "name": "geometry",
+     "type": "VARCHAR",
+     "description": "GeoJSON geometry string (null if unmapped)"
+    },
+    {
+     "name": "lon",
+     "type": "DOUBLE",
+     "description": "Longitude of a point on the parcel"
+    },
+    {
+     "name": "lat",
+     "type": "DOUBLE",
+     "description": "Latitude of a point on the parcel"
+    }
+   ]
+  },
+  "cells": {
+   "file": "cells.parquet",
+   "description": "Emerging clusters of new parcels on previously empty land (S12), as grid cells.",
+   "columns": [
+    {
+     "name": "cell_id",
+     "type": "VARCHAR",
+     "description": "Stable cell id (md5 of the cell geometry)"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "period",
+     "type": "VARCHAR",
+     "description": "Year 'YYYY' or month 'YYYY-MM' (some undated signals use 'all')"
+    },
+    {
+     "name": "n6",
+     "type": "BIGINT",
+     "description": "New parcels in the cell"
+    },
+    {
+     "name": "geometry",
+     "type": "VARCHAR",
+     "description": "GeoJSON polygon string"
+    },
+    {
+     "name": "xmin",
+     "type": "DOUBLE",
+     "description": "Bounding box min lon"
+    },
+    {
+     "name": "ymin",
+     "type": "DOUBLE",
+     "description": "Bounding box min lat"
+    },
+    {
+     "name": "xmax",
+     "type": "DOUBLE",
+     "description": "Bounding box max lon"
+    },
+    {
+     "name": "ymax",
+     "type": "DOUBLE",
+     "description": "Bounding box max lat"
+    }
+   ]
+  }
+ },
+ "files": {
+  "boundaries.geojson": "Simplified soum/district boundaries (FeatureCollection; properties au2, boundary_name)",
+  "graph.json": "Network graph ready for the UI: nodes (au2, company, project, licence, signal), edges, signal_titles",
+  "texts.json": "Mongolian labels used by the API: published signal names, campaign caveat",
+  "alignment.json": "Party-level political alignment vs land approvals analysis (no person data)"
+ }
+}

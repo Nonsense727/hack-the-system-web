@@ -1,0 +1,57 @@
+# Keeps contract/schema.json equal to what the backend publishes on Hugging Face.
+# Triggered by the backend (`make api-publish` sends repository_dispatch "contract-updated"),
+# every 6 hours as a fallback, or by hand. If the new contract passes the tests it is committed to
+# main; if not, it is pushed to branch contract-sync and this run fails so someone fixes the queries.
+name: Sync data contract
+
+on:
+  repository_dispatch:
+    types: [contract-updated]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-contract
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - id: sync
+        name: Fetch the published schema
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python scripts/sync_contract.py
+      - id: tests
+        if: steps.sync.outputs.changed == 'true'
+        name: Test the web repo against the new contract
+        continue-on-error: true
+        run: python -m pytest -q
+      - if: steps.sync.outputs.changed == 'true'
+        name: Commit (green -> main, red -> contract-sync branch)
+        env:
+          BACKEND: ${{ github.event.client_payload.backend_commit }}
+          RESULT: ${{ steps.tests.outcome }}
+        run: |
+          git config user.name "contract-sync[bot]"
+          git config user.email "contract-sync@users.noreply.github.com"
+          git add contract/schema.json
+          git commit -m "Sync data contract from backend ${BACKEND:-(scheduled)}"
+          if [ "$RESULT" = "success" ]; then
+            git push origin HEAD:main
+          else
+            git push --force origin HEAD:refs/heads/contract-sync
+            echo "::error::New contract breaks tests. Branch contract-sync has it: fix queries/server there."
+            exit 1
+          fi
