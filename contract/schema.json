@@ -606,6 +606,16 @@
      "description": "decision_date − app_registered in days (negative = decided before the application)"
     },
     {
+     "name": "grant_app",
+     "type": "BOOLEAN",
+     "description": "True for an original grant (free privatisation, sale, new/preferential possession, auction, project selection); False for later transactions that carry an old decision"
+    },
+    {
+     "name": "decided_before_app",
+     "type": "BOOLEAN",
+     "description": "S14 definition: original grant decided 1–365 days before the application was registered"
+    },
+    {
      "name": "owner_is_entity",
      "type": "BOOLEAN",
      "description": "True if the owner is a legal entity; False for a citizen (citizen name/register withheld)"
