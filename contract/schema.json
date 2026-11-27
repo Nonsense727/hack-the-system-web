@@ -674,7 +674,7 @@
   },
   "officers": {
    "file": "officers.parquet",
-   "description": "Responsible officers (public officials named on egazar decisions) per soum/district: workload and red-flag rates over the crawled parcels.",
+   "description": "Responsible officers (public officials named on egazar decisions) per soum/district, profiled over the crawled parcels and linked to licences (19), procurement contractors (14), the business registry (16) and the other signals' parcel flags.",
    "columns": [
     {
      "name": "officer",
@@ -687,44 +687,44 @@
      "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
     },
     {
-     "name": "decisions",
+     "name": "parcels",
      "type": "BIGINT",
-     "description": "Crawled parcels decided"
+     "description": "Crawled parcels"
     },
     {
-     "name": "decision_numbers",
+     "name": "decisions",
      "type": "BIGINT",
      "description": "Distinct decision numbers"
     },
     {
-     "name": "before_app",
+     "name": "grants",
      "type": "BIGINT",
-     "description": "Decided before the application (S14)"
+     "description": "Original grants among them"
     },
     {
-     "name": "before_app_share",
+     "name": "share_of_soum_crawled",
      "type": "DOUBLE",
-     "description": "Share decided before the application"
+     "description": "Share of the soum's crawled parcels"
     },
     {
-     "name": "repeat_free",
+     "name": "active_days",
      "type": "BIGINT",
-     "description": "Repeat free privatisations (S15)"
+     "description": "Days with at least one decision"
     },
     {
-     "name": "noncompetitive",
+     "name": "max_parcels_day",
      "type": "BIGINT",
-     "description": "Direct sale / preferential possession (S16)"
+     "description": "Most parcels decided on one day"
     },
     {
-     "name": "noncompetitive_share",
-     "type": "DOUBLE",
-     "description": "Share non-competitive"
+     "name": "busiest_day",
+     "type": "VARCHAR",
+     "description": "That day (YYYY-MM-DD)"
     },
     {
-     "name": "free_privatisations",
-     "type": "BIGINT",
-     "description": "One-time free privatisations"
+     "name": "busiest_year",
+     "type": "VARCHAR",
+     "description": "Year with most decisions"
     },
     {
      "name": "value_mnt",
@@ -732,14 +732,99 @@
      "description": "Sum of auction start prices (₮)"
     },
     {
+     "name": "value_median_mnt",
+     "type": "DOUBLE",
+     "description": "Median auction start price (₮)"
+    },
+    {
+     "name": "high_value_share",
+     "type": "DOUBLE",
+     "description": "Share in the top 10% of the aimag's start prices"
+    },
+    {
+     "name": "high_use_share",
+     "type": "DOUBLE",
+     "description": "Share with commercial / industrial / tourism / mining land use"
+    },
+    {
+     "name": "mining_use_parcels",
+     "type": "BIGINT",
+     "description": "Parcels with mining land use (26xx)"
+    },
+    {
+     "name": "in_licence_share",
+     "type": "DOUBLE",
+     "description": "Share inside a mineral licence valid on the decision date"
+    },
+    {
+     "name": "licences",
+     "type": "VARCHAR",
+     "description": "JSON list of those licence codes"
+    },
+    {
+     "name": "noncompetitive_share",
+     "type": "DOUBLE",
+     "description": "Share direct sale / preferential possession"
+    },
+    {
+     "name": "before_app_share",
+     "type": "DOUBLE",
+     "description": "Share of grants decided before the application (S14 definition)"
+    },
+    {
+     "name": "repeat_free",
+     "type": "BIGINT",
+     "description": "Repeat one-time free privatisations (S15)"
+    },
+    {
+     "name": "flagged_share",
+     "type": "DOUBLE",
+     "description": "Share flagged by signals S1–S13"
+    },
+    {
+     "name": "flag_signals",
+     "type": "VARCHAR",
+     "description": "JSON {signal: parcels} of those flags"
+    },
+    {
+     "name": "entity_parcels",
+     "type": "BIGINT",
+     "description": "Parcels to legal entities"
+    },
+    {
+     "name": "licence_holder_parcels",
+     "type": "BIGINT",
+     "description": "…to companies holding a mineral licence"
+    },
+    {
+     "name": "contractor_parcels",
+     "type": "BIGINT",
+     "description": "…to state procurement contractors"
+    },
+    {
+     "name": "risky_company_parcels",
+     "type": "BIGINT",
+     "description": "…to banned or dissolved companies"
+    },
+    {
+     "name": "companies",
+     "type": "VARCHAR",
+     "description": "JSON top companies [{name, register, parcels}]"
+    },
+    {
      "name": "first_decision",
      "type": "VARCHAR",
-     "description": "First decision date (YYYY-MM-DD)"
+     "description": "First decision date"
     },
     {
      "name": "last_decision",
      "type": "VARCHAR",
      "description": "Last decision date"
+    },
+    {
+     "name": "parcel_ids",
+     "type": "VARCHAR",
+     "description": "JSON example parcel ids"
     }
    ]
   }
