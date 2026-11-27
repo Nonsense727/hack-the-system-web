@@ -1,0 +1,80 @@
+{
+ "version": "v1",
+ "generated_at": "2026-11-27T12:40:43+00:00",
+ "backend_commit": "5f133243ec5d69ba2bb8936abc3ec4bb2b45df5a",
+ "backend_dirty": false,
+ "rows": {
+  "places": 339,
+  "risk": 4805,
+  "explanations": 4805,
+  "stability": 4805,
+  "alerts": 127,
+  "alerts_live": 45,
+  "checks": 19515,
+  "signals": 119129,
+  "flags": 247636,
+  "cells": 997
+ },
+ "files": {
+  "alerts.parquet": {
+   "bytes": 15657,
+   "sha256": "33e2c37235a01e7dbb4c0cf9ed8dc95e1c2e655a3d05c7d0f1679412e4e19dfe"
+  },
+  "alerts_live.parquet": {
+   "bytes": 9482,
+   "sha256": "11cb546599b2a74e0d18c07125907816d559d911885cd6b1aa37e02e1f7de38a"
+  },
+  "alignment.json": {
+   "bytes": 1038,
+   "sha256": "98e9c5847d6a57d31bd04f2fc3772b709984692c38997f7f83282c7569f51921"
+  },
+  "boundaries.geojson": {
+   "bytes": 560518,
+   "sha256": "38baa24b3ca9ba6cf301308eda703e060dfda5079830d7d02b5d592e6247359f"
+  },
+  "cells.parquet": {
+   "bytes": 51773,
+   "sha256": "3798eaf358020fa0940b9bfe321128bd8bd7bdffe6e948728b190502d8a1ed68"
+  },
+  "checks.parquet": {
+   "bytes": 528184,
+   "sha256": "285c5b81ff1e407e260d11e0de0036fba207ae71d5dc1652900614ceb738a6cd"
+  },
+  "explanations.parquet": {
+   "bytes": 455368,
+   "sha256": "7ecbcefd4571ca1b65a30879fd7cffaa3e9b1b6f299d6d1cb0d065c368f33fa2"
+  },
+  "flags.parquet": {
+   "bytes": 17252746,
+   "sha256": "4d067c73a327afe5269ad80960c805499a1c2c8c1114e26ac54e68a81414da34"
+  },
+  "graph.json": {
+   "bytes": 2145419,
+   "sha256": "90acbd3a6a4202949bbd884e6f02d3d70595f37e182ae9855f3b80d6d0b20c27"
+  },
+  "places.parquet": {
+   "bytes": 3963,
+   "sha256": "8600c88eaaf0b0b45caa9cb7161d1f5ea03efb258008b9488614565d41c38115"
+  },
+  "risk.parquet": {
+   "bytes": 476614,
+   "sha256": "e34e82299c745f79535b5613ecf0f069a81d3f68ce87fdd986569f8e93f74379"
+  },
+  "schema.json": {
+   "bytes": 13292,
+   "sha256": "a74e95c733e1a0ce8c118165bf9ef0d2a160bc0890b477c2f1f9c23a1b0d68a4"
+  },
+  "signals.parquet": {
+   "bytes": 3146024,
+   "sha256": "dae28da4058acb02b8b781ca2e96a1e302fdfa5182f1a668989f0f41580f64bb"
+  },
+  "stability.parquet": {
+   "bytes": 17413,
+   "sha256": "c9ec2510659971ea6bf88e951ab390c1a2598b836fb877b312b0384f849c2051"
+  },
+  "texts.json": {
+   "bytes": 2981,
+   "sha256": "9e50056359bc81c42fe105d9e40bf39f4f82c6aa3c5fc182ca2c6dd194e0a548"
+  }
+ }
+}
