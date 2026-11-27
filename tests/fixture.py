@@ -35,7 +35,7 @@ def j(value):
 
 def rows() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {k: [] for k in ("places", "risk", "explanations", "stability", "alerts", "alerts_live",
-                                                  "checks", "signals", "flags", "cells")}
+                                                  "checks", "signals", "flags", "cells", "officers")}
     for code, au1, au1_name, name, *_ in PLACES:
         out["places"].append({"au2": code, "au1": au1, "au1_name": au1_name, "au2_name": name})
     for rank, (code, au1, au1_name, name, lon, lat) in enumerate(PLACES):
@@ -101,6 +101,20 @@ def rows() -> dict[str, list[dict]]:
                                    "zscore": 3.5 - rank, "weekend_share": 0.3, "top_landuse": "2201",
                                    "parcel_ids": j(["10001"]), "sentence": "Жишээ урьдчилсан", "strength": "дунд",
                                    "as_of": "2026-01-10T00:00:00"})
+    officer_rows = [("Б.Жишээ", "01101", 40, 12, 0.6, 0.5, 0.4, 0.3, 0.7, 2, '["MV-000123"]',
+                     '[{"name": "Жишээ ХХК", "register": "1234567", "parcels": 5}]'),
+                    ("Д.Туршилт", "01101", 15, 3, 0.1, 0.0, 0.0, 0.05, 0.2, 0, "[]", "[]")]
+    officer_rows += [(f"Х.Бусад{i}", "04101", 20 + i, 2 + i % 3, 0.1, 0.05, 0.0, 0.1, 0.2, 0, "[]", "[]") for i in range(10)]
+    for name, au2, parcels, day, hv, hu, lic, nc, fl, risky, licences, companies in officer_rows:
+        out["officers"].append({"officer": name, "au2": au2, "parcels": parcels, "decisions": parcels // 4,
+                                "grants": parcels, "share_of_soum_crawled": 0.5, "active_days": 10, "max_parcels_day": day,
+                                "busiest_day": "2026-05-10", "busiest_year": "2026", "value_mnt": 1.5e9,
+                                "value_median_mnt": 3.0e6, "high_value_share": hv, "high_use_share": hu,
+                                "mining_use_parcels": 1, "in_licence_share": lic, "licences": licences,
+                                "noncompetitive_share": nc, "before_app_share": 0.25, "repeat_free": 0, "flagged_share": fl,
+                                "flag_signals": '{"S1": 3}', "entity_parcels": 5, "licence_holder_parcels": 2,
+                                "contractor_parcels": 1, "risky_company_parcels": risky, "companies": companies,
+                                "first_decision": "2024-01-02", "last_decision": "2026-06-01", "parcel_ids": '["10001"]'})
     return out
 
 

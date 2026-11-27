@@ -233,3 +233,10 @@ small { font-size: 14px; }
   .map-legend { bottom: 24px; }
   .detail-head { align-items: flex-start; flex-wrap: wrap; }
 }
+
+.officer-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); overflow-wrap: anywhere; }
+.officer-row h4 { margin: 2px 0; font-size: 15px; }
+.officer-row p { margin: 4px 0; font-size: 14px; }
+.officer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.officer-chip { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--edge); color: var(--ink); }
+.officer-chip.high { background: #8c392d; border-color: #8c392d; color: #fff; font-weight: 650; }

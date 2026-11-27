@@ -14,6 +14,7 @@
   <script defer src="/leaflet.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/checks.js"></script>
+  <script defer src="/officers.js"></script>
   <script defer src="/network.js"></script>
   <script defer src="/alerts.js"></script>
   <script defer src="/cells.js"></script>
@@ -164,6 +165,11 @@
       <section id="unit-checks" class="unit-explanation" aria-labelledby="checks-title" hidden>
         <div class="title-line"><h3 id="checks-title">{{ui.checks.title}}</h3><button type="button" class="help-button" popovertarget="checks-help">{{ui.help.button}}</button></div>
         <div id="check-rows"></div>
+      </section>
+      <section id="unit-officers" class="unit-explanation" aria-labelledby="officers-title" hidden>
+        <div class="title-line"><h3 id="officers-title">{{ui.officers.title}}</h3></div>
+        <p class="minor">{{ui.officers.note}}</p>
+        <div id="officer-rows"></div>
       </section>
       <div id="signals" aria-live="polite"></div>
     </section>

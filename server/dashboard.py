@@ -239,3 +239,31 @@ def cell_layer(period) -> dict:
                 (len(period) == 4 and f["properties"]["period"].startswith(period + "-"))]
     return {"type": "FeatureCollection", "available": bool(features), "min_n6": low, "max_n6": high,
             "features": selected}
+
+
+OFFICER_METRICS = ("max_parcels_day", "high_value_share", "high_use_share", "in_licence_share", "noncompetitive_share",
+                   "before_app_share", "flagged_share", "risky_company_parcels")
+OFFICER_PEER_MIN = 10
+
+
+def officers(db, code) -> dict:
+    """Responsible officers of one soum/district with each metric's percentile among all officers
+    (>= OFFICER_PEER_MIN crawled parcels), so the UI can highlight what is unusual."""
+    result = db.execute("SELECT * FROM officers WHERE au2 = ? ORDER BY parcels DESC, officer", [code])
+    fields = [c[0] for c in result.description]
+    rows = [dict(zip(fields, r)) for r in result.fetchall()]
+    cols = ", ".join(OFFICER_METRICS)
+    peers = db.execute(f"SELECT {cols} FROM officers WHERE parcels >= ?", [OFFICER_PEER_MIN]).fetchall()
+    columns = {m: sorted(v for v in (row[i] for row in peers) if v is not None) for i, m in enumerate(OFFICER_METRICS)}
+    for row in rows:
+        for key in ("companies", "licences", "flag_signals", "parcel_ids"):
+            row[key] = parse_json(row.get(key), [] if key != "flag_signals" else {})
+        row["percentile"] = {}
+        for m in OFFICER_METRICS:
+            value, ref = row.get(m), columns[m]
+            if value is not None and ref and row["parcels"] >= OFFICER_PEER_MIN:
+                row["percentile"][m] = round(sum(v < value for v in ref) / len(ref), 3)   # strictly below: ties at 0 are not "high"
+        for key, value in list(row.items()):
+            if isinstance(value, float):
+                row[key] = clean_number(value)
+    return {"au2": code, "peer_officers": len(peers), "officers": rows}
