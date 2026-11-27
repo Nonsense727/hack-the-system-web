@@ -47,7 +47,11 @@ def main() -> None:
     dataset = os.environ.get("HF_DATASET", DEFAULT_DATASET)
     version = os.environ.get("API_VERSION", "v1")
     if not token:
-        sys.exit("HF_TOKEN is missing. Copy .env.example to .env and paste your read token (see README).")
+        if (ROOT / "data" / version / "manifest.json").is_file():
+            print(f"No HF_TOKEN needed: data/{version} is already in the repo and CI keeps it fresh. "
+                  "Run `git pull` to get the latest data.")
+            return
+        sys.exit("No data in data/ and no HF_TOKEN. Run `git pull`, or set HF_TOKEN in .env (see README).")
 
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError

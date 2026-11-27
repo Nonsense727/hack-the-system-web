@@ -1,6 +1,10 @@
+# The real data bundle (data/v1/) IS committed: CI refreshes it from Hugging Face, so a clone works
+# with no token. Only local scratch data is ignored.
+data/fixture/
+data/.*
+# Never needed any more (no token required locally) — and kept out of git so a token can't leak.
 .env
 .venv/
-data/
 __pycache__/
 *.pyc
 .pytest_cache/

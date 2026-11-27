@@ -1,14 +1,17 @@
 PY ?= .venv/bin/python
 PORT ?= 8765
 
-.PHONY: setup pull dev demo fixture test check
+.PHONY: start setup pull dev demo fixture test check
 
-setup:            ## create .venv, install dependencies, create .env from the example
+start:            ## one command after cloning: install (first time) and run on the real data
+	@test -x $(PY) || $(MAKE) setup
+	$(MAKE) dev
+
+setup:            ## create .venv and install dependencies (no token or .env needed)
 	python3 -m venv .venv
 	$(PY) -m pip install -q -r requirements.txt
-	@test -f .env || (cp .env.example .env && echo "created .env — paste your HF token into it")
 
-pull:             ## download the real data bundle from Hugging Face into data/v1 (needs HF_TOKEN)
+pull:             ## optional: refresh data/v1 straight from Hugging Face (needs HF_TOKEN); normally just git pull
 	$(PY) scripts/pull_data.py
 
 dev:              ## run the dashboard + API on real data: http://127.0.0.1:8765/
