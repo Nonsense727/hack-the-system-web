@@ -167,3 +167,16 @@ def test_missing_bundle_is_a_clear_503(monkeypatch, client):
     monkeypatch.setattr(D, "DATA", pathlib.Path("/nonexistent/v1"))
     body = client.json("/api/v1/meta", 503)
     assert "make pull" in body["error"] and json.dumps(body)
+
+
+def test_officers_panel_highlights_unusual_values(client):
+    data = client.json("/api/officers?au2=01101")
+    names = [o["officer"] for o in data["officers"]]
+    assert names == ["Б.Жишээ", "Д.Туршилт"] and data["peer_officers"] == 12
+    top = data["officers"][0]
+    assert top["companies"][0]["register"] == "1234567" and top["licences"] == ["MV-000123"]
+    assert top["percentile"]["max_parcels_day"] >= 0.9 and top["percentile"]["flagged_share"] >= 0.9
+    low = data["officers"][1]["percentile"]
+    assert low["in_licence_share"] == 0.0 and low["risky_company_parcels"] == 0.0     # zeros are never "high"
+    assert client.json("/api/officers?au2=abc", 400)["error_key"] == "error.place"
+    assert client.json("/api/officers?au2=04101")["officers"][0]["officer"].startswith("Х.Бусад")

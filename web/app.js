@@ -400,6 +400,7 @@ async function showPlaceDetail(code, period, score, fallbackName, view) {
   const version = ++state.placeVersion;
   clearChecks();
   refreshChecks(code, period, version);
+  if (typeof refreshOfficers === "function") refreshOfficers(code, version);
   byId("unit-title").textContent = state.places[code]?.name || fallbackName || placeName(code);
   byId("unit-location").textContent = [state.places[code]?.province, dateLabel(period)].filter(Boolean).join(" · ");
   const note = state.nameNotes.get(code) || (state.shapes.size && !state.shapes.has(code) ? t("map.noBoundary") : "");

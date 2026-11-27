@@ -120,6 +120,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.snapshot("graph", lambda: D.raw("graph.json"))
         if route == "alerts":
             return self.snapshot("alerts", lambda: _with(B.alerts))
+        if route == "officers":
+            code = one("au2")
+            if not B.AU2.fullmatch(code):
+                return self.dashboard_error(400, "error.place")
+            return self.snapshot(f"officers-{code}", lambda: _with(B.officers, code))
         if route not in DASHBOARD:
             return self.dashboard_error(404, "error.page")
         period, code = one("period"), one("au2")
