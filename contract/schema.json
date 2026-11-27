@@ -520,6 +520,218 @@
      "description": "Bounding box max lat"
     }
    ]
+  },
+  "parcel_details": {
+   "file": "parcel_details.parquet",
+   "description": "egazar parcel detail (application, decision, responsible officer, base valuation) for crawled parcels. Crawled at 1 request/second in priority order, so coverage grows; see manifest rows.",
+   "columns": [
+    {
+     "name": "parcel_id",
+     "type": "VARCHAR",
+     "description": "Cadastral parcel id"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "valid_from",
+     "type": "VARCHAR",
+     "description": "Right valid from (date)"
+    },
+    {
+     "name": "landuse_desc",
+     "type": "VARCHAR",
+     "description": "Land use (Mongolian)"
+    },
+    {
+     "name": "area_m2",
+     "type": "DOUBLE",
+     "description": "Area in m² as shown on the detail page"
+    },
+    {
+     "name": "right_type",
+     "type": "VARCHAR",
+     "description": "Right: өмчлөх (own) / эзэмших (possess) / ашиглах (use)"
+    },
+    {
+     "name": "app_no",
+     "type": "VARCHAR",
+     "description": "Application number"
+    },
+    {
+     "name": "app_registered",
+     "type": "VARCHAR",
+     "description": "Application registration date"
+    },
+    {
+     "name": "app_type_code",
+     "type": "BIGINT",
+     "description": "Application type code (1 = one-time free privatisation, 15 = sale contract, 24 = preferential possession, ...)"
+    },
+    {
+     "name": "app_type",
+     "type": "VARCHAR",
+     "description": "Application type (Mongolian)"
+    },
+    {
+     "name": "app_status",
+     "type": "VARCHAR",
+     "description": "Application progress (Mongolian)"
+    },
+    {
+     "name": "app_status_date",
+     "type": "VARCHAR",
+     "description": "Progress date"
+    },
+    {
+     "name": "officer",
+     "type": "VARCHAR",
+     "description": "Responsible officer named on the decision (public official)"
+    },
+    {
+     "name": "decision_no",
+     "type": "VARCHAR",
+     "description": "Decision (захирамж) number"
+    },
+    {
+     "name": "decision_date",
+     "type": "VARCHAR",
+     "description": "Decision date"
+    },
+    {
+     "name": "days_decision_after_app",
+     "type": "BIGINT",
+     "description": "decision_date − app_registered in days (negative = decided before the application)"
+    },
+    {
+     "name": "owner_is_entity",
+     "type": "BOOLEAN",
+     "description": "True if the owner is a legal entity; False for a citizen (citizen name/register withheld)"
+    },
+    {
+     "name": "entity_name",
+     "type": "VARCHAR",
+     "description": "Owner name — legal entities only (company names are public)"
+    },
+    {
+     "name": "entity_register",
+     "type": "VARCHAR",
+     "description": "7-digit company register — legal entities only"
+    },
+    {
+     "name": "repeat_free",
+     "type": "BOOLEAN",
+     "description": "True if this one-time free privatisation went to an owner who already had one (S15)"
+    },
+    {
+     "name": "fee_zone_code",
+     "type": "VARCHAR",
+     "description": "Base land valuation zone code"
+    },
+    {
+     "name": "base_price_ha",
+     "type": "DOUBLE",
+     "description": "Base land price per hectare (₮)"
+    },
+    {
+     "name": "auction_coef",
+     "type": "DOUBLE",
+     "description": "Auction start price coefficient"
+    },
+    {
+     "name": "auction_start_price",
+     "type": "DOUBLE",
+     "description": "Auction start price (₮)"
+    },
+    {
+     "name": "plans_n",
+     "type": "BIGINT",
+     "description": "Number of plans implemented on the location"
+    },
+    {
+     "name": "has_soum_plan",
+     "type": "BOOLEAN",
+     "description": "A soum development plan (СНДХТ) covers the location"
+    },
+    {
+     "name": "has_protection_zone",
+     "type": "BOOLEAN",
+     "description": "A protection zone plan covers the location"
+    }
+   ]
+  },
+  "officers": {
+   "file": "officers.parquet",
+   "description": "Responsible officers (public officials named on egazar decisions) per soum/district: workload and red-flag rates over the crawled parcels.",
+   "columns": [
+    {
+     "name": "officer",
+     "type": "VARCHAR",
+     "description": "Officer name as published"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "decisions",
+     "type": "BIGINT",
+     "description": "Crawled parcels decided"
+    },
+    {
+     "name": "decision_numbers",
+     "type": "BIGINT",
+     "description": "Distinct decision numbers"
+    },
+    {
+     "name": "before_app",
+     "type": "BIGINT",
+     "description": "Decided before the application (S14)"
+    },
+    {
+     "name": "before_app_share",
+     "type": "DOUBLE",
+     "description": "Share decided before the application"
+    },
+    {
+     "name": "repeat_free",
+     "type": "BIGINT",
+     "description": "Repeat free privatisations (S15)"
+    },
+    {
+     "name": "noncompetitive",
+     "type": "BIGINT",
+     "description": "Direct sale / preferential possession (S16)"
+    },
+    {
+     "name": "noncompetitive_share",
+     "type": "DOUBLE",
+     "description": "Share non-competitive"
+    },
+    {
+     "name": "free_privatisations",
+     "type": "BIGINT",
+     "description": "One-time free privatisations"
+    },
+    {
+     "name": "value_mnt",
+     "type": "DOUBLE",
+     "description": "Sum of auction start prices (₮)"
+    },
+    {
+     "name": "first_decision",
+     "type": "VARCHAR",
+     "description": "First decision date (YYYY-MM-DD)"
+    },
+    {
+     "name": "last_decision",
+     "type": "VARCHAR",
+     "description": "Last decision date"
+    }
+   ]
   }
  },
  "files": {
