@@ -7,30 +7,26 @@ This repo turns that bundle into a dashboard and an API whose responses you shap
 
 ![Map](docs/screenshots/map-desktop.png)
 
-## Quick start (5 minutes)
+## Quick start (1 command, no token)
 
-Requirements: Python 3.10+ (3.13 recommended), git. Node is optional (only used for the JS syntax check).
+Requirements: Python 3.10+ (3.13 recommended) and git. Node is optional (only for the JS syntax check).
 
 ```bash
 git clone https://github.com/Nonsense727/hack-the-system-web.git
 cd hack-the-system-web
-make setup      # .venv + dependencies + .env
-make demo       # synthetic data, no token needed -> http://127.0.0.1:8765/
+make start      # first run installs .venv, then serves http://127.0.0.1:8765/  (API docs: /api/v1/docs)
 ```
 
-For the real data, put your Hugging Face token in `.env` (see [Access](#access)) and run:
-
-```bash
-make pull       # downloads ~25 MB into data/v1 (checksummed)
-make dev        # http://127.0.0.1:8765/  and  http://127.0.0.1:8765/api/v1/docs
-```
+The real data bundle is committed in `data/v1/` and a CI workflow refreshes it whenever the backend
+publishes, so **`git pull` is how you get new data**. No `.env`, no Hugging Face token on your machine.
+`make demo` runs on synthetic data instead.
 
 ## How the two repos fit together
 
 ```
  backend: Nonsense727/hack-the-system                 web: Nonsense727/hack-the-system-web (this repo)
  ┌───────────────────────────────────────┐            ┌──────────────────────────────────────────┐
- │ crawlers -> signals S1..S13 -> risk    │            │ scripts/pull_data.py  -> data/v1/         │
+ │ crawlers -> signals S1..S13 -> risk    │            │ data/v1/  committed bundle (CI refreshes) │
  │ ew/api/contract.py  (column allowlist) │            │ server/   dashboard + /api/v1 query API   │
  │ make api-publish ───────────┐          │            │ queries/  one .sql file = one endpoint    │
  └─────────────────────────────┼──────────┘            │ web/      the dashboard (Leaflet, cosmos) │
@@ -38,11 +34,13 @@ make dev        # http://127.0.0.1:8765/  and  http://127.0.0.1:8765/api/v1/docs
           HF private dataset Nonsense727/hack-the-system-data  ──  api/v1/*.parquet, *.json
                                │
                                └── repository_dispatch "contract-updated" ──► .github/workflows/sync-contract.yml
+                                                                                (downloads, tests, commits data/v1)
 ```
 
 * **Data** flows one way: backend → Hugging Face → this repo. This repo never touches raw data.
 * **The contract** (`contract/schema.json`) lists every dataset and column you can get. The backend
-  owns it; the sync workflow copies each new version here, runs the tests and merges it if they pass.
+  owns it; the sync workflow copies each new bundle and contract here, runs the tests and commits them to
+  `main` if they pass (or to branch `data-sync` and a red run if they don't).
 * **Privacy** is enforced in the backend: only allowlisted columns leave it, text is scrubbed and the
   bundle is refused if a personal pattern remains. Don't add person-level data here either.
 
@@ -123,10 +121,10 @@ Actions log, fix, push again. Keep pushing to the same branch as long as you lik
 
 ## Access
 
-* **GitHub:** you need write access to this repo (and read access to the backend for data requests).
-* **Hugging Face:** a read-only token for the private dataset `Nonsense727/hack-the-system-data`, from the
-  backend owner. Put it in `.env` as `HF_TOKEN=...` (the file is gitignored). Never commit or paste it anywhere
-  else. For the contract-sync workflow the same token is stored as the repository secret `HF_TOKEN`.
+* **GitHub:** write access to this repo (and read access to the backend for data requests). That's all.
+* **Hugging Face:** not needed on your machine. The read token lives only in this repo's Actions secret
+  `HF_TOKEN`, used by the sync workflow. `make pull` can use a token from `.env` if you ever want to
+  download straight from HF, but normal work never needs it. Never commit a token.
 * There is **no database server**: the bundle is Parquet files queried in-process with DuckDB, so there is no
   database password to manage.
 
@@ -134,9 +132,10 @@ Actions log, fix, push again. Keep pushing to the same branch as long as you lik
 
 ```
 contract/schema.json   data contract, synced from the backend (don't edit by hand)
+data/v1/               the data bundle, synced from the backend by CI (don't edit by hand)
 server/                HTTP server: app.py (routes), dashboard.py, query.py, docs.py, data.py, i18n.py
 queries/               SQL endpoints
 web/                   dashboard: index.html, *.js, *.css, i18n/mn.json (UI text), vendor/
-scripts/               pull_data.py (HF download), sync_contract.py (CI)
+scripts/               pull_data.py (HF download, used by CI)
 tests/                 fixture.py (synthetic bundle), API and contract tests
 ```

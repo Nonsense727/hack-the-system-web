@@ -1,30 +1,23 @@
 # Team setup (first day)
 
 ## 1. Accept access
-- GitHub: accept the invitations to `Nonsense727/hack-the-system-web` (write) and `Nonsense727/hack-the-system` (backend).
-- Hugging Face: get the **read-only** token for the private dataset from the backend owner over a private
-  channel (DM), not in an issue, PR, commit or group chat.
+Accept the GitHub invitations to `Nonsense727/hack-the-system-web` (write) and `Nonsense727/hack-the-system`
+(backend). Nothing else: no token, no `.env`.
 
 ## 2. Run it
 ```bash
 git clone https://github.com/Nonsense727/hack-the-system-web.git && cd hack-the-system-web
-make setup                 # creates .venv and .env
-# open .env and set HF_TOKEN=<the token>
-make pull                  # real data into data/v1 (~25 MB)
-make dev                   # http://127.0.0.1:8765/ and /api/v1/docs
+make start                 # installs on first run; http://127.0.0.1:8765/ and /api/v1/docs
 ```
-No token yet? `make demo` runs everything on synthetic data.
 
-## 3. Daily loop
+## 3. Daily loop (works the same for you or your coding agent)
 ```bash
-git switch main && git pull
+git switch main && git pull        # also brings the newest data in data/v1
 git switch -c <your-branch>        # or keep reusing one branch
 # edit web/, queries/, server/ ...
 make check
 git push -u origin <your-branch>   # CI tests it; green = merged into main automatically
 ```
-When the backend publishes new data, run `make pull` again. When the contract changes, the
-`Sync data contract` workflow updates `contract/schema.json` on main; `git pull` to get it.
 
 ## 4. Where to change what
 | I want to... | Do this |
@@ -34,3 +27,5 @@ When the backend publishes new data, run `make pull` again. When the contract ch
 | a new combined/aggregated endpoint | add `queries/<name>.sql` |
 | change a dashboard response | `server/dashboard.py` |
 | a column the bundle doesn't have | "Data request" issue in the backend repo |
+
+Don't edit `data/v1/` or `contract/schema.json` by hand: CI overwrites them from the backend.

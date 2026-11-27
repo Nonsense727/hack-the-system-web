@@ -1,12 +1,13 @@
-# Keeps contract/schema.json equal to what the backend publishes on Hugging Face.
+# Keeps the committed data bundle (data/v1/) and contract (contract/schema.json) equal to what the
+# backend publishes on Hugging Face, so teammates never need a token: `git pull` brings new data.
 # Triggered by the backend (`make api-publish` sends repository_dispatch "contract-updated"),
-# every 6 hours as a fallback, or by hand. If the new contract passes the tests it is committed to
-# main; if not, it is pushed to branch contract-sync and this run fails so someone fixes the queries.
-name: Sync data contract
+# every 6 hours as a fallback, or by hand. Green tests -> committed to main; red -> pushed to
+# branch data-sync and this run fails so someone fixes the queries/server first.
+name: Sync data from backend
 
 on:
   repository_dispatch:
-    types: [contract-updated]
+    types: [contract-updated, data-updated]
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
@@ -29,29 +30,33 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - id: sync
-        name: Fetch the published schema
+        name: Download the published bundle (uses the HF_TOKEN repository secret)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python scripts/sync_contract.py
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "::warning::HF_TOKEN secret is not set; skipping"; echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          python scripts/pull_data.py
+          cp data/v1/schema.json contract/schema.json
+          git add -A data/v1 contract/schema.json
+          if git diff --cached --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
       - id: tests
         if: steps.sync.outputs.changed == 'true'
-        name: Test the web repo against the new contract
+        name: Test against the new data and contract
         continue-on-error: true
         run: python -m pytest -q
       - if: steps.sync.outputs.changed == 'true'
-        name: Commit (green -> main, red -> contract-sync branch)
+        name: Commit (green -> main, red -> data-sync branch)
         env:
           BACKEND: ${{ github.event.client_payload.backend_commit }}
           RESULT: ${{ steps.tests.outcome }}
         run: |
-          git config user.name "contract-sync[bot]"
-          git config user.email "contract-sync@users.noreply.github.com"
-          git add contract/schema.json
-          git commit -m "Sync data contract from backend ${BACKEND:-(scheduled)}"
+          git config user.name "data-sync[bot]"
+          git config user.email "data-sync@users.noreply.github.com"
+          git commit -m "Sync data bundle from backend ${BACKEND:-(scheduled)}"
           if [ "$RESULT" = "success" ]; then
             git push origin HEAD:main
           else
-            git push --force origin HEAD:refs/heads/contract-sync
-            echo "::error::New contract breaks tests. Branch contract-sync has it: fix queries/server there."
+            git push --force origin HEAD:refs/heads/data-sync
+            echo "::error::New data/contract breaks tests. Branch data-sync has it: fix queries/server there."
             exit 1
           fi

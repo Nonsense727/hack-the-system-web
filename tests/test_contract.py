@@ -42,3 +42,16 @@ def test_query_compiles_against_contract(path):
     assert spec["description"], "start the file with a -- description line"
     params = {name: SAMPLE[meta["type"]] for name, meta in spec["params"].items()}
     empty_contract_db().execute(spec["sql"], params).fetchall()     # binder error = missing column
+
+
+def test_committed_bundle_matches_its_manifest():
+    """data/v1 is committed and refreshed by CI; a partial or hand-edited bundle fails here."""
+    import hashlib
+    bundle = ROOT / "data/v1"
+    if not (bundle / "manifest.json").is_file():
+        pytest.skip("no committed bundle yet")
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    for name, meta in manifest["files"].items():
+        assert hashlib.sha256((bundle / name).read_bytes()).hexdigest() == meta["sha256"], name
+    assert json.loads((bundle / "schema.json").read_text(encoding="utf-8")) == SCHEMA, \
+        "contract/schema.json must equal data/v1/schema.json"
