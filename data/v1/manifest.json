@@ -1,28 +1,28 @@
 {
  "version": "v1",
- "generated_at": "2026-11-28T00:32:46+00:00",
- "backend_commit": "834dee38d4ebe3bae78741abe5b4831f68eaae6f",
+ "generated_at": "2026-11-28T03:16:20+00:00",
+ "backend_commit": "61ac354a1caffcc2ac576b1b067c05c6e79bdf9c",
  "backend_dirty": false,
  "rows": {
   "places": 339,
   "risk": 4806,
   "explanations": 4806,
   "stability": 4806,
-  "alerts": 153,
+  "alerts": 159,
   "alerts_live": 45,
-  "checks": 19765,
-  "signals": 119378,
-  "flags": 249456,
+  "checks": 19817,
+  "signals": 119404,
+  "flags": 249887,
   "cells": 997,
-  "parcel_details": 16206,
-  "officers": 798,
+  "parcel_details": 23280,
+  "officers": 878,
   "auctions": 18182,
   "auction_pairs": 14
  },
  "files": {
   "alerts.parquet": {
-   "bytes": 20406,
-   "sha256": "9b58bcaa1810f7005d7842c90e3cd116496f6649cb02a112455f197c3909581c"
+   "bytes": 20904,
+   "sha256": "7a0cd35b8e70cdc5a6d82b22ce28ba490b22df79baa15cc0205cd815da80ee29"
   },
   "alerts_live.parquet": {
    "bytes": 9475,
@@ -37,8 +37,8 @@
    "sha256": "1fdc7e091affb91092de69aae06473795c1d3b589f2d9119ee60af5c29e15fc2"
   },
   "auctions.parquet": {
-   "bytes": 327632,
-   "sha256": "a463a8670d15617206440af18f8a70f457bb14a4d5cc97479e7986cd83aacd60"
+   "bytes": 327787,
+   "sha256": "7b84e12fa072a1718e4373da0dce08a369b8e9950d72f574b7d161fdec19f76f"
   },
   "boundaries.geojson": {
    "bytes": 560518,
@@ -49,48 +49,48 @@
    "sha256": "3798eaf358020fa0940b9bfe321128bd8bd7bdffe6e948728b190502d8a1ed68"
   },
   "checks.parquet": {
-   "bytes": 548017,
-   "sha256": "4488d83476208be4f6f7b7aae4c1f31b3dc4217f348981ffabb965eee9e5dca4"
+   "bytes": 550879,
+   "sha256": "46a3a41d9948d99740169f876dca6fb656edaaccd8ad46633cef1d246c7fe849"
   },
   "explanations.parquet": {
-   "bytes": 473740,
-   "sha256": "e20df8b0451ea14e275c65cb1b51dc660538db87005f63fb1bdae5e383cdd3a4"
+   "bytes": 475901,
+   "sha256": "b71fa604915c72f11159aff9a6cf7a8590343a15ccaba4b2b5a2008175a82aff"
   },
   "flags.parquet": {
-   "bytes": 17376519,
-   "sha256": "c5851d229af56ce43a8a6514e1fb73095b6e8272c6821455718b2074794af3e6"
+   "bytes": 17411789,
+   "sha256": "be1fd84204cca2be2b4554c041691cfdd68d651a6dafd87d8709945224a54e58"
   },
   "graph.json": {
-   "bytes": 2149700,
-   "sha256": "44995306bfc480e46079035ab13009ff530ad4b162145191ee577cd18ffa7b49"
+   "bytes": 2150284,
+   "sha256": "3f940bdd4710f406617fd352d744f729447a536d76afe95546cae12991613498"
   },
   "officers.parquet": {
-   "bytes": 76759,
-   "sha256": "d49fed4cc8d3c8ac8bb66b0b54f24be00df174f23770163b5b8ab632b2d4de25"
+   "bytes": 87654,
+   "sha256": "30bcff36ac503b29884a247ba48b6e7b10fcaa16213b20af39c7eb0dc5a45b63"
   },
   "parcel_details.parquet": {
-   "bytes": 395031,
-   "sha256": "0e907945994fd2ec5616f4757fe29fb7abf414cc561d3384d22a1cd84666521d"
+   "bytes": 544774,
+   "sha256": "ada0eb5817cba72bcfb26ee88177260891664aa2799efced54331ecf8bf51f29"
   },
   "places.parquet": {
    "bytes": 3963,
    "sha256": "8600c88eaaf0b0b45caa9cb7161d1f5ea03efb258008b9488614565d41c38115"
   },
   "risk.parquet": {
-   "bytes": 484896,
-   "sha256": "c5e3f0abfc1a79986187b45a29ea4e8ee614f3e74c7fe30bba83566a6c103f9f"
+   "bytes": 486954,
+   "sha256": "03a260e009ab77667236355350a898be33c1f8df3caee4cdbb1b19fb175df412"
   },
   "schema.json": {
    "bytes": 26649,
    "sha256": "2bce1cc040613b61878a2b82a7808ef18640c330b3456224d7bfdeaf085d9b28"
   },
   "signals.parquet": {
-   "bytes": 3187140,
-   "sha256": "6ea4a203b964ce914d349360e832ed67ba2ba370277a4ad542664fd6237470fa"
+   "bytes": 3192166,
+   "sha256": "23d487f4dabbf5658dfd878006826df6e2a2316ed2dd84470bf710a2d4369380"
   },
   "stability.parquet": {
-   "bytes": 17358,
-   "sha256": "99c7590a19d89b035042832c9b0b1d90f56410e287227698507e0c2e424cc67a"
+   "bytes": 17344,
+   "sha256": "db140c0230430c779d0c4a53e689936e9dcf0937c309f5061d5ef53247d919e9"
   },
   "texts.json": {
    "bytes": 4556,
