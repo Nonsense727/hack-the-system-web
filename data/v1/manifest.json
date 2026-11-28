@@ -1,28 +1,30 @@
 {
  "version": "v1",
- "generated_at": "2026-11-28T03:16:20+00:00",
- "backend_commit": "61ac354a1caffcc2ac576b1b067c05c6e79bdf9c",
+ "generated_at": "2026-11-28T04:11:28+00:00",
+ "backend_commit": "5cdab8f9c800cfb7d105d61036a2631f03622228",
  "backend_dirty": false,
  "rows": {
   "places": 339,
   "risk": 4806,
   "explanations": 4806,
   "stability": 4806,
-  "alerts": 159,
+  "alerts": 160,
   "alerts_live": 45,
-  "checks": 19817,
-  "signals": 119404,
-  "flags": 249887,
+  "checks": 19821,
+  "signals": 119405,
+  "flags": 249899,
   "cells": 997,
-  "parcel_details": 23280,
-  "officers": 878,
+  "parcel_details": 25463,
+  "officers": 899,
   "auctions": 18182,
-  "auction_pairs": 14
+  "auction_pairs": 14,
+  "cadastre_parcels": 134320,
+  "officer_hom": 516
  },
  "files": {
   "alerts.parquet": {
-   "bytes": 20904,
-   "sha256": "7a0cd35b8e70cdc5a6d82b22ce28ba490b22df79baa15cc0205cd815da80ee29"
+   "bytes": 21082,
+   "sha256": "911d992aa7da527044244c2489fda76f938eb7eb460b72cbfe77ec278aa6ba1c"
   },
   "alerts_live.parquet": {
    "bytes": 9475,
@@ -44,53 +46,61 @@
    "bytes": 560518,
    "sha256": "38baa24b3ca9ba6cf301308eda703e060dfda5079830d7d02b5d592e6247359f"
   },
+  "cadastre_parcels.parquet": {
+   "bytes": 2615172,
+   "sha256": "ded9ab7ce1c1ac94f4f7b93174243189c6e9bd483ae051c600bfd8a6886c2c57"
+  },
   "cells.parquet": {
    "bytes": 51773,
    "sha256": "3798eaf358020fa0940b9bfe321128bd8bd7bdffe6e948728b190502d8a1ed68"
   },
   "checks.parquet": {
-   "bytes": 550879,
-   "sha256": "46a3a41d9948d99740169f876dca6fb656edaaccd8ad46633cef1d246c7fe849"
+   "bytes": 550977,
+   "sha256": "c1b9978d20420e006dc818177a2c9c6817fa352e8954972fa8304844b4e7db4b"
   },
   "explanations.parquet": {
-   "bytes": 475901,
-   "sha256": "b71fa604915c72f11159aff9a6cf7a8590343a15ccaba4b2b5a2008175a82aff"
+   "bytes": 476338,
+   "sha256": "718485ba9d2f5b63c6683a6089a11f3e910eef32d6aa52502423526e50d8d1d3"
   },
   "flags.parquet": {
-   "bytes": 17411789,
-   "sha256": "be1fd84204cca2be2b4554c041691cfdd68d651a6dafd87d8709945224a54e58"
+   "bytes": 17412569,
+   "sha256": "12f069decf06e2a8f8fce2cb6bac663606254a4b97f2d05829666d395c88b5b2"
   },
   "graph.json": {
-   "bytes": 2150284,
-   "sha256": "3f940bdd4710f406617fd352d744f729447a536d76afe95546cae12991613498"
+   "bytes": 2150398,
+   "sha256": "7f50c5a574d0c6d11e6ab3cbc4f2c306928a2c7d5a6d7b7d9387f9e9f20199e8"
+  },
+  "officer_hom.parquet": {
+   "bytes": 19252,
+   "sha256": "cb9d90f59a174c26842dc2c470ce6bcf03d6050a06018fba63234f18d752e34f"
   },
   "officers.parquet": {
-   "bytes": 87654,
-   "sha256": "30bcff36ac503b29884a247ba48b6e7b10fcaa16213b20af39c7eb0dc5a45b63"
+   "bytes": 90494,
+   "sha256": "1408ba61ed416cfcb6bfa1062bded0b0d5f89dafba5605d93b6a3cfcba3ff777"
   },
   "parcel_details.parquet": {
-   "bytes": 544774,
-   "sha256": "ada0eb5817cba72bcfb26ee88177260891664aa2799efced54331ecf8bf51f29"
+   "bytes": 587587,
+   "sha256": "291e42baaecc6196f4f93b6d9e0eee9263c38c1b4f368971fb42dcb9b2adf662"
   },
   "places.parquet": {
    "bytes": 3963,
    "sha256": "8600c88eaaf0b0b45caa9cb7161d1f5ea03efb258008b9488614565d41c38115"
   },
   "risk.parquet": {
-   "bytes": 486954,
-   "sha256": "03a260e009ab77667236355350a898be33c1f8df3caee4cdbb1b19fb175df412"
+   "bytes": 487466,
+   "sha256": "9a8e27642c1b32da6060c80ee6f74e09b5aa509655e5e7b3f3b229c216211626"
   },
   "schema.json": {
-   "bytes": 26649,
-   "sha256": "2bce1cc040613b61878a2b82a7808ef18640c330b3456224d7bfdeaf085d9b28"
+   "bytes": 30195,
+   "sha256": "6b604ecc111eec18c2110dabe4befb7dc920d3417be739aace19d78e46c3e351"
   },
   "signals.parquet": {
-   "bytes": 3192166,
-   "sha256": "23d487f4dabbf5658dfd878006826df6e2a2316ed2dd84470bf710a2d4369380"
+   "bytes": 3192966,
+   "sha256": "b754ba47d66684e3d00c0f170f7f0f3621d4a8d0ffb6141d16cdd6a1782f0f98"
   },
   "stability.parquet": {
-   "bytes": 17344,
-   "sha256": "db140c0230430c779d0c4a53e689936e9dcf0937c309f5061d5ef53247d919e9"
+   "bytes": 17353,
+   "sha256": "ce79f858121685044436d80332d33c8858637e5b61f58fcd82791d37dfedd368"
   },
   "texts.json": {
    "bytes": 4556,
