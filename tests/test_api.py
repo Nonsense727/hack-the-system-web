@@ -342,3 +342,22 @@ def test_hom_review_list_and_entry_rules(monkeypatch, client):
             HR.clean_entry(bad, allowed)
     monkeypatch.delenv("TEAM_KEY", raising=False)
     assert client.get("/api/hf/hom/list")[0] == 503
+
+
+def test_tool_network_overview_search_and_node(monkeypatch, client):
+    from server import tool_network as TN
+    monkeypatch.setattr(TN, "PILOT", ("01101", "04101"))
+    monkeypatch.setattr(TN, "PLACE", {"01101": "Жишээ дүүрэг А", "04101": "Жишээ сум"})
+    TN._build.cache_clear()
+    data = client.json("/api/tool/network")
+    assert data["found"] and data["mode"] == "overview" and data["counts"]["place"] == 2
+    assert all(e["basis"] in ("key", "name", "spatial") for e in data["edges"])
+    bidders = [n for n in data["nodes"] if n["kind"] == "bidder"]
+    assert bidders and all(n["label"].startswith("№") for n in bidders)
+    hit = client.json("/api/tool/network?q=500")
+    assert hit["found"] and "bidder:500" in hit["hits"]
+    node = client.json("/api/tool/network?node=bidder:500")
+    assert node["mode"] == "node" and any(e["kind"] == "companion" for e in node["edges"])
+    assert client.json("/api/tool/network?node=nope:1")["found"] is False
+    assert client.json("/api/tool/network?au2=99999", 400)["error_key"] == "error.place"
+    TN._build.cache_clear()
