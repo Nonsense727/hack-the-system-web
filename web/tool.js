@@ -170,7 +170,9 @@ function homePage(token) {
     h("div", {class: "home-cards"},
       tile("#/citizen", ICON.person, t("nav.citizen"), t("home.citizen.text")),
       tile("#/journalist", ICON.news, t("nav.journalist"), t("home.journalist.text"))),
-    h("p", {class: "small muted", text: t("home.areas")}));
+    h("p", {class: "small muted", text: t("home.areas")}),
+    h("div", {style: {height: "16px"}}),
+    AREAS.areas.map(a => featuredCard(a.au2)));
 }
 
 // ------------------------------------------------------------------------------------------- citizen
@@ -203,6 +205,7 @@ function citizenPage(token) {
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("nav.citizen")}), h("p", {text: t("home.citizen.text")})),
       h("a", {class: "btn outlined", href: "#/mine"}, t("search.mine"))),
+    featuredCard(area.au2),
     h("section", {class: "card stack", style: {marginBottom: "16px"}}, coordForm, coordProblem,
       h("p", {class: "small muted", text: t("search.coordHint")})),
     h("section", {class: "card stack"}, h("h2", {text: t("search.byNumber")}), areaSwitch(() => route()), form, problem,
@@ -421,6 +424,40 @@ function groupRow(gid, r) {
     r.officer ? h("span", {class: "muted", text: " · " + t("cases.officerLabel", {name: r.officer})}) : null,
     " ", r.officer_overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null));
 }
+function featuredCases(data, n = 6) {
+  // A few clear examples across kinds: re-grant with an officer in several kinds, a stuck application, a decision long
+  // before the application, the fastest new grant, a refusal.
+  const g = data.groups || {};
+  const pick = [];
+  const realloc = [...data.reallocations].sort((a, b) => (b.officer_overlap - a.officer_overlap) ||
+    ((a.grant_kind === "new_grant" ? 0 : 1) - (b.grant_kind === "new_grant" ? 0 : 1)) || String(b.y_from).localeCompare(String(a.y_from)));
+  realloc.slice(0, 2).forEach(r => pick.push({kind: "realloc", row: r}));
+  (g.stuck || []).slice(0, 1).forEach(r => pick.push({kind: "stuck", row: r}));
+  [...(g.before_app || [])].sort((a, b) => (a.days_decision_after_app ?? 0) - (b.days_decision_after_app ?? 0))
+    .slice(0, 1).forEach(r => pick.push({kind: "before_app", row: r}));
+  [...(g.fast_track || [])].sort((a, b) => (a.days_decision_after_app ?? 9) - (b.days_decision_after_app ?? 9))
+    .slice(0, 1).forEach(r => pick.push({kind: "fast_track", row: r}));
+  data.refusals.filter(r => r.lat != null).slice(0, 1).forEach(r => pick.push({kind: "refused", row: r}));
+  return pick.filter(p => p.row.lat != null).slice(0, n);
+}
+function featuredList(items, au2) {
+  return h("ul", {class: "list"}, items.map(({kind, row}) => h("li", null,
+    h("span", null, h("span", {class: "badge plain", text: t("g7." + kind)}), " ",
+      h("a", {href: `#/point/${row.lat},${row.lon}`, style: {fontWeight: 500}},
+        kind === "realloc" || kind === "refused" ? (row.y_id ? caseText(row) : refusalText(row)) : groupRow(kind, row).querySelector("a").textContent),
+      row.officer ? h("span", {class: "muted", text: " · " + t("cases.officerLabel", {name: row.officer})}) : null),
+    h("span", {class: "small muted num", text: `${Number(row.lat).toFixed(6)}, ${Number(row.lon).toFixed(6)}`}))));
+}
+function featuredCard(au2, withTitle = true) {
+  const box = h("section", {class: "card stack", style: {gap: "8px", marginBottom: "16px"}},
+    withTitle ? h("h2", {text: t("featured.title") + " · " + (areaInfo(au2).name || "")}) : null,
+    h("p", {class: "small muted", text: t("featured.text")}), h("p", {class: "small muted", text: t("featured.loading")}));
+  api("/api/tool/cases?au2=" + au2).then(data => {
+    box.lastChild.replaceWith(featuredList(featuredCases(data), au2));
+  }).catch(() => box.lastChild.remove());
+  return box;
+}
+
 async function casesCard(au2) {
   const data = await api("/api/tool/cases?au2=" + au2);
   const realloc = [...data.reallocations].sort((a, b) => (b.officer_overlap - a.officer_overlap) ||

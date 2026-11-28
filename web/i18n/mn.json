@@ -431,7 +431,7 @@
   "tool.area.stats": "{current} нэгж талбар · {crawled} нь дэлгэрэнгүйтэй · {officers} мэргэжилтэн",
   "tool.search.label": "Нэгж талбарын дугаар",
   "tool.search.button": "Хайх",
-  "tool.search.examples": "Жишээ",
+  "tool.search.examples": "Жишээ дугаар (хайлтыг турших)",
   "tool.search.bad": "Зөвхөн тоо оруулна уу.",
   "tool.example.rich": "Олон дохиотой",
   "tool.example.progress": "Явцад байгаа хүсэлт",
@@ -749,5 +749,9 @@
   "tool.g7row.fast_track": "{parcel}: хүсэлт {app}, шийдвэр {decision} ({days} хоногт) · {type}",
   "tool.g7row.stuck": "{parcel}: «{status}» төлөвтэй {waiting} хоног · хүсэлт {app}",
   "tool.g7row.plan_conflict": "{parcel}: {decision}-нд олгосон · {type}",
-  "tool.g7row.noncompetitive": "{parcel}: {decision}-нд олгосон · {type}"
+  "tool.g7row.noncompetitive": "{parcel}: {decision}-нд олгосон · {type}",
+  "tool.featured.title": "Шалгах цэгүүд",
+  "tool.featured.text": "Өнгөрсөн бүртгэлээс олдсон, иргэнд шударга бус байж болзошгүй газрууд. Дарж түүхийг нь харна уу.",
+  "tool.featured.all": "Бүх төрлийг харах",
+  "tool.featured.loading": "Шалгах цэгүүдийг ачаалж байна…"
 }
