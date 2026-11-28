@@ -114,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                   or "application/octet-stream")
         return self.reply(200, target.read_bytes(), mime, cache="no-cache")
 
-    def api_hf(self, action, path):
+    def api_hf(self, action, path, params=None):
         """Team-only browser for the private HF dataset (server/hf.py); never cached."""
         private = "no-store, private"
         try:
@@ -123,6 +123,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, HF.tree(path), cache=private)
             if action == "preview":
                 return self.reply(200, HF.preview(path), cache=private)
+            if action == "stats":
+                payload = HF.stats(path, params or {})
+                if (params or {}).get("format", [""])[-1] == "csv":
+                    return self.reply(200, Q.to_csv(payload), "text/csv; charset=utf-8", cache=private)
+                return self.reply(200, payload, cache=private)
             if action == "file":
                 data, mime, name = HF.file(path)
                 self.send_response(200)
@@ -143,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": ui("hf.badPath"), "detail": str(error)}, cache=private)
         except HF.TooLarge:
             return self.reply(413, {"error": ui("hf.tooLarge")}, cache=private)
+        except Q.BadRequest as error:
+            return self.reply(400, {"error": str(error)}, cache=private)
 
     def api_dashboard(self, route, params):
         one = lambda key, default="": params.get(key, [default])[-1]  # noqa: E731
@@ -163,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.dashboard_error(400, "error.place")
             return self.snapshot(f"auctions-{code}", lambda: _with(B.auctions, code))
         if route.startswith("hf/"):
-            return self.api_hf(route.removeprefix("hf/"), one("path"))
+            return self.api_hf(route.removeprefix("hf/"), one("path"), params)
         if route == "live":
             source, record = one("source"), one("id")
             if source not in ("egazar", "mle") or not re.fullmatch(r"\d{1,12}", record):

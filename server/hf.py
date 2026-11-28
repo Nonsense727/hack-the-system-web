@@ -8,12 +8,16 @@ The dataset holds raw source files, some with personal data: it stays private an
   /api/hf/tree?path=       folders and files under a path (sizes)
   /api/hf/preview?path=    a Parquet / CSV / JSON file: columns, row count and the first rows
   /api/hf/file?path=       the file itself, up to MAX_FILE bytes (the serverless response limit)
+  /api/hf/stats?path=&group=&agg=&<col>=<op>.<value>&order=&limit=&format=csv
+                           numeric statistics (GROUP BY + count/sum/avg/min/max/median/stddev/distinct) over one
+                           file; path may also be bundle:<dataset> (the deployed data/v1, no download)
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import json
+import math
 import os
 import pathlib
 import re
@@ -106,21 +110,36 @@ def file(path: str) -> tuple[bytes, str, str]:
     return data, mime, path.rsplit("/", 1)[-1]
 
 
-def preview(path: str) -> dict:
-    import duckdb
+READERS = {"parquet": "read_parquet", "csv": "read_csv_auto", "json": "read_json_auto", "jsonl": "read_json_auto",
+           "geojson": "read_json_auto"}
+
+
+def _relation(path: str) -> tuple[str, str]:
+    """(clean path, DuckDB relation) for an HF file (downloaded once to /tmp) or bundle:<dataset> (local data/v1)."""
+    if path.startswith("bundle:"):
+        from server import data as D
+        name = path.split(":", 1)[1]
+        spec = D.schema()["datasets"].get(name)
+        if spec is None:
+            raise BadPath(f"unknown bundle dataset {name}")
+        local = D.DATA / spec["file"]
+        return path, f"read_parquet('{str(local).replace(chr(39), chr(39) * 2)}')"
     path = clean(path)
     kind = path.rsplit(".", 1)[-1].lower()
-    if kind not in ("parquet", "csv", "json", "jsonl", "geojson"):
-        raise BadPath("preview supports parquet, csv, json, jsonl")
+    if kind not in READERS:
+        raise BadPath("supported files: parquet, csv, json, jsonl, geojson")
     CACHE.mkdir(parents=True, exist_ok=True)
     local = CACHE / (hashlib.sha1(path.encode()).hexdigest() + "." + kind)
     if not local.exists():
         data, _ = _get(f"{API}/datasets/{REPO}/resolve/main/{_quote(path)}", limit=MAX_PREVIEW)
         local.write_bytes(data)
-    reader = {"parquet": "read_parquet", "csv": "read_csv_auto", "json": "read_json_auto",
-              "jsonl": "read_json_auto", "geojson": "read_json_auto"}[kind]
+    return path, f"{READERS[kind]}('{str(local).replace(chr(39), chr(39) * 2)}')"
+
+
+def preview(path: str) -> dict:
+    import duckdb
+    path, rel = _relation(path)
     with duckdb.connect() as db:
-        rel = f"{reader}('{str(local).replace(chr(39), chr(39) * 2)}')"
         columns = [(c[0], c[1]) for c in db.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()]
         total = db.execute(f"SELECT count(*) FROM {rel}").fetchone()[0]
         rows = db.execute(f"SELECT * FROM {rel} LIMIT {PREVIEW_ROWS}").fetchall()
@@ -129,3 +148,59 @@ def preview(path: str) -> dict:
         return text[:300] if isinstance(text, str) else text
     return {"path": path, "columns": [{"name": n, "type": t} for n, t in columns], "total": total,
             "rows": [[cell(v) for v in row] for row in rows]}
+
+
+AGGS = {"count": "count(*)", "sum": "sum({})", "avg": "avg({})", "min": "min({})", "max": "max({})",
+        "median": "median({})", "stddev": "stddev_samp({})", "distinct": "count(DISTINCT {})"}
+STATS_RESERVED = {"path", "group", "agg", "order", "limit", "format", "key"}
+
+
+def stats(path: str, params: dict) -> dict:
+    """GROUP BY statistics over one file. agg items: count | <fn>:<column> with fn in AGGS (max 12);
+    group: up to 5 columns; filters use the dataset grammar (<col>=gte.3, like.*сум*, in.a,b, is.null)."""
+    import duckdb
+
+    from server import query as Q
+    path, rel = _relation(path)
+    one = lambda k, d=None: (params.get(k) or [d])[-1]  # noqa: E731
+    with duckdb.connect() as db:
+        db.execute(f"CREATE TEMP VIEW t AS SELECT * FROM {rel}")
+        types = {c[0]: c[1] for c in db.execute("DESCRIBE t").fetchall()}
+        group = [g.strip() for g in (one("group") or "").split(",") if g.strip()]
+        if len(group) > 5 or any(g not in types for g in group):
+            raise Q.BadRequest(f"group: up to 5 of {', '.join(types)}")
+        select, aliases = [f'"{g}"' for g in group], list(group)
+        for item in [a.strip() for a in (one("agg") or "count").split(",") if a.strip()][:12]:
+            fn, _, col = item.partition(":")
+            if fn not in AGGS or (fn != "count" and col not in types) or (fn == "count" and col):
+                raise Q.BadRequest(f"agg '{item}': use count or <fn>:<column>, fn in {', '.join(AGGS)}")
+            alias = fn if fn == "count" else f"{fn}_{col}"
+            select.append(f'{AGGS[fn].format(chr(34) + col + chr(34))} AS "{alias}"')
+            aliases.append(alias)
+        where, args = Q.filters(params, types, STATS_RESERVED)
+        order = []
+        for item in [o.strip() for o in (one("order") or "").split(",") if o.strip()]:
+            name, desc = (item[1:], True) if item.startswith("-") else (item, False)
+            if name not in aliases:
+                raise Q.BadRequest(f"order by one of {', '.join(aliases)}")
+            order.append(f'"{name}" {"DESC" if desc else "ASC"} NULLS LAST')
+        if not order and group:
+            order = [f'"{aliases[len(group)]}" DESC NULLS LAST']
+        limit = Q._int(one("limit", 100), "limit", 1, 5000)
+        sql = (f"SELECT {', '.join(select)} FROM t" + (f" WHERE {' AND '.join(where)}" if where else "")
+               + (f" GROUP BY {', '.join(chr(34) + g + chr(34) for g in group)}" if group else "")
+               + (f" ORDER BY {', '.join(order)}" if order else "") + f" LIMIT {limit}")
+        try:
+            result = db.execute(sql, args)
+        except Exception as error:  # noqa: BLE001 — type errors etc. are the caller's
+            if type(error).__name__ in ("ConversionException", "InvalidInputException", "BinderException"):
+                raise Q.BadRequest(str(error).splitlines()[0]) from None
+            raise
+        columns = [c[0] for c in result.description]
+        def value(v):
+            if isinstance(v, float):
+                return v if math.isfinite(v) else None
+            return v if isinstance(v, (int, str, bool)) or v is None else str(v)
+        rows = [dict(zip(columns, [value(v) for v in r])) for r in result.fetchall()]
+    return {"path": path, "group": group, "columns": columns, "rows": rows, "count": len(rows),
+            "schema": [{"name": n, "type": t} for n, t in types.items()]}

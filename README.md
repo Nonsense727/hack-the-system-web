@@ -168,7 +168,8 @@ needs an HF PRO subscription.)
 dataset (raw crawls, Parquet, pipeline outputs) without an HF account. It needs two environment variables on the
 server (Vercel → Settings → Environment Variables, then Redeploy): `HF_TOKEN` (read access to the dataset; stays on the
 server) and `TEAM_KEY` (a team password teammates type once). Answers are never cached; files over 4 MB can only be
-previewed.
+previewed. Numeric statistics: `/api/hf/stats?path=<file or bundle:dataset>&group=a,b&agg=count,avg:x,sum:y&<col>=<op>.<v>
+&order=-count&limit=&format=csv` (agg functions: count, sum, avg, min, max, median, stddev, distinct).
 
 **The deployed API serves the whole bundle to anyone who has the URL** (team decision 2026-11-28: public).
 

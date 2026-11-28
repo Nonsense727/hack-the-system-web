@@ -68,19 +68,11 @@ def to_csv(payload: dict) -> bytes:
 
 
 # ---------------------------------------------------------------------------------------- datasets
-def dataset_query(db, name: str, params: dict) -> dict:
-    spec = D.schema()["datasets"].get(name)
-    if spec is None:
-        raise NotFound(f"unknown dataset '{name}' — see /api/v1/datasets")
-    types = {c["name"]: c["type"] for c in spec["columns"]}
-    select = _one(params, "select")
-    columns = [c.strip() for c in select.split(",") if c.strip()] if select else list(types)
-    for column in columns:
-        if column not in types:
-            raise BadRequest(f"unknown column '{column}' in select; {name} has: {', '.join(types)}")
+def filters(params: dict, types: dict, reserved=RESERVED) -> tuple[list, list]:
+    """WHERE parts and bound arguments for `<column>=<op>.<value>` parameters (ops eq neq gt gte lt lte like in is)."""
     where, args = [], []
     for key, values in params.items():
-        if key in RESERVED:
+        if key in reserved:
             continue
         if key not in types:
             raise BadRequest(f"unknown filter column '{key}'")
@@ -104,6 +96,20 @@ def dataset_query(db, name: str, params: dict) -> dict:
                 where.append(f'"{key}" IS {"NOT " if value == "notnull" else ""}NULL')
             else:
                 raise BadRequest(f"bad filter {key}={raw}; use is.null or is.notnull")
+    return where, args
+
+
+def dataset_query(db, name: str, params: dict) -> dict:
+    spec = D.schema()["datasets"].get(name)
+    if spec is None:
+        raise NotFound(f"unknown dataset '{name}' — see /api/v1/datasets")
+    types = {c["name"]: c["type"] for c in spec["columns"]}
+    select = _one(params, "select")
+    columns = [c.strip() for c in select.split(",") if c.strip()] if select else list(types)
+    for column in columns:
+        if column not in types:
+            raise BadRequest(f"unknown column '{column}' in select; {name} has: {', '.join(types)}")
+    where, args = filters(params, types)
     order = []
     for item in (_one(params, "order") or "").split(","):
         item = item.strip()
