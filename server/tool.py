@@ -51,8 +51,11 @@ MASKED_NAME = re.compile(r"(?:[А-ЯӨҮЁA-Z]\.\s*){1,2}\Z|.{0,2}\Z")
 
 # ------------------------------------------------------------------------------------------------ helpers
 def available() -> dict:
-    datasets = D.schema()["datasets"]
-    return {"cadastre": "cadastre_parcels" in datasets, "hom": "officer_hom" in datasets}
+    """A tool dataset counts only when the bundle has it with rows: the contract always lists it, an older or
+    synthetic bundle may carry it empty."""
+    datasets, rows = D.schema()["datasets"], D.manifest().get("rows") or {}
+    has = lambda name: name in datasets and (rows.get(name) or 0) > 0  # noqa: E731
+    return {"cadastre": has("cadastre_parcels"), "hom": has("officer_hom")}
 
 
 def _rows(db, sql, args=()) -> list[dict]:
