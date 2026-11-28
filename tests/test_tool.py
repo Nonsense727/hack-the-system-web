@@ -1,0 +1,126 @@
+"""Land tool: pages, /api/tool/* on the synthetic bundle, and the pure helpers (server/tool.py, server/egazar_fields.py).
+
+The fixture has no pilot areas and no cadastre_parcels/officer_hom datasets, so the API runs in its fallback mode
+(flag counts, no history); PILOT is pointed at fixture areas where a test needs it.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from server import egazar_fields as EF
+from server import tool as T
+
+
+@pytest.fixture()
+def pilot(monkeypatch):
+    monkeypatch.setattr(T, "PILOT", ("01101", "04101"))
+
+
+def test_tool_is_home_and_dashboard_moves(client):
+    status, headers, body = client.get("/")
+    text = body.decode()
+    assert status == 200 and '<script id="mn-messages"' in text and "{{" not in text and "/tool.js" in text
+    status, _, body = client.get("/dashboard")
+    assert status == 200 and "/app.js" in body.decode()
+    for path in ("/tool.js", "/tool.css", "/tool-graph.js"):
+        assert client.get(path)[0] == 200, path
+    assert client.get("/tool.html")[0] == 404          # the template is only served rendered
+
+
+def test_tool_input_validation(client, pilot):
+    assert client.json("/api/tool/parcel?id=12ab", 400)["error_key"] == "error.parcel"
+    assert client.json("/api/tool/index?au2=01102", 400)["error_key"] == "error.place"      # not a pilot area
+    assert client.json("/api/tool/index?au2=01101&since=1850", 400)["error_key"] == "error.since"
+    assert client.json("/api/tool/unit?au2=01101&cell=1;2", 400)["error_key"] == "error.cell"
+    assert client.json("/api/tool/officer?au2=01101&name=%3Cb%3E", 400)["error_key"] == "error.officer"
+    assert client.json("/api/tool/nothing?au2=01101", 404)["error_key"] == "error.page"
+
+
+def test_areas_lists_pilot_areas(client, pilot):
+    data = client.json("/api/tool/areas")
+    assert [a["au2"] for a in data["areas"]] == ["01101", "04101"]
+    assert data["datasets"] == {"cadastre": False, "hom": False}
+    assert all(a["current_parcels"] is None for a in data["areas"])     # no cadastre in this bundle
+    assert [e["date"] for e in data["elections"]] == sorted(e["date"] for e in data["elections"])
+
+
+def test_parcel_from_flags_and_not_found(client):
+    p = client.json("/api/tool/parcel?id=10001")
+    assert p["found"] and p["cadastre"] is None and p["detail"] is None and p["signals"]
+    assert {e["kind"] for e in p["events"]} == {"signal"}
+    text = json.dumps(p, ensure_ascii=False)
+    assert "owner_name" not in text and "owner_register" not in text
+    assert client.json("/api/tool/parcel?id=99999999") == {"found": False, "parcel_id": "99999999",
+                                                          "datasets": {"cadastre": False, "hom": False}}
+
+
+def test_index_unit_graph_in_counts_mode(client, pilot):
+    index = client.json("/api/tool/index?au2=01101&since=2020")
+    assert index["mode"] == "counts" and index["cells"]
+    top = index["cells"][0]
+    assert top["rank"] == 1 and set(top["pct"]) == set(T.COMPONENTS) and len(top["bounds"]) == 4
+    unit = client.json(f"/api/tool/unit?au2=01101&cell={top['id']}&since=2020")
+    assert unit["found"] and unit["parcels_total"] == top["n"]
+    graph = client.json(f"/api/tool/graph?au2=01101&cell={top['id']}&since=2020")
+    kinds = {n["kind"] for n in graph["nodes"]}
+    assert {"cell", "parcel"} <= kinds
+    ids = {n["id"] for n in graph["nodes"]}
+    assert all(e["source"] in ids and e["target"] in ids and e["basis"] in ("key", "name") for e in graph["edges"])
+    assert client.json("/api/tool/unit?au2=01101&cell=1_1&since=2020")["found"] is False
+
+
+def test_officer_profile(client, pilot):
+    o = client.json("/api/tool/officer?au2=01101&name=" + "Б.Жишээ")
+    assert o["found"] and o["profile"]["parcels"] == 40 and o["hom"] == {"available": False, "close": [], "others": 0}
+    assert client.json("/api/tool/officer?au2=01101&name=" + "Х.Байхгүй")["found"] is False
+
+
+def test_status_classes_follow_egazar_wording():
+    assert T.status_class("Гэрээ байгуулж гэрчилгээ олгох / Өмчлөлийн бүртгэл") == "granted"
+    assert T.status_class("Захирамж/Тушаалын хариу мэдэгдэх / Шийдвэрлэх боломжгүй") == "refused"
+    assert T.status_class("Улсын Бүртгэл татгалзсан") == "refused"
+    assert T.status_class("Захирамж/Тушаалын төсөлд явуулах") == "progress"
+    assert T.status_class(None) == "unknown"
+
+
+def test_election_window_is_six_months_before():
+    assert T.election_before("2024-06-28") == {"date": "2024-06-28", "type": "УИХ"}
+    assert T.election_before("2023-12-29")["date"] == "2024-06-28"
+    assert T.election_before("2023-12-28") is None          # exactly six months before is outside
+    assert T.election_before("2024-06-29")["type"] == "ИТХ"  # inside the local election's window (2024-10-11)
+    assert T.election_before("2024-10-12") is None
+    assert T.election_before(None) is None
+
+
+def test_percentiles_share_ties_and_zero_scores_zero():
+    assert T._percentiles([1, 2, 3]) == [0.0, 50.0, 100.0]
+    assert T._percentiles([5, 5, 9]) == [25.0, 25.0, 100.0]
+    assert T._percentiles([7]) == [50.0]
+
+
+def test_cells_and_company_names():
+    cell = T.cell_of(48.645, 106.762)
+    s, w, n, e = T.cell_bounds(cell)
+    assert s <= 48.645 < n and w <= 106.762 < e
+    assert T.company_name("С.") is None and T.company_name("А.Б.") is None and T.company_name("") is None
+    assert T.company_name(" Таун констракшн ") == "Таун констракшн"
+
+
+def test_egazar_fields_never_return_owner_names():
+    html = ('<div class="block_title">ГАЗАР ӨМЧЛӨГЧ, ЭЗЭМШИГЧ, АШИГЛАГЧИЙН МЭДЭЭЛЭЛ</div><table>'
+            '<tr><td>Иргэн/Хуулийн этгээд:</td><td>Б.Бат</td></tr><tr><td>Регистрийн дугаар:</td><td>УБ12****34</td></tr>'
+            '<tr><td>Хуулийн этгээдийн төрөл:</td><td>1: Иргэн</td></tr></table>'
+            '<div class="block_content"></div><div class="block_title">Өргөдлийн мэдээлэл</div><table>'
+            '<tr><td>Эрхийн төрөл:</td><td>эзэмших</td></tr><tr><td>Өргөдлийн дугаар:</td><td>04322-1-0001-26</td></tr>'
+            '<tr><td>Өргөдлийн явц:</td><td>12: Захирамж/Тушаалын төсөлд явуулах</td></tr>'
+            '<tr><td>Шийдвэрийн огноо:</td><td>2026-03-01 00:00:00</td></tr>'
+            '<tr><td>Хариуцсан мэргэжилтэн:</td><td>А.Уранзаяа</td></tr></table>')
+    fields = EF.parse(html)
+    assert fields["owner_is_entity"] is False and fields["owner_count"] == 1
+    assert fields["app_no"] == "04322-1-0001-26" and fields["app_status"] == "Захирамж/Тушаалын төсөлд явуулах"
+    assert fields["decision_date"] == "2026-03-01" and fields["officer"] == "А.Уранзаяа"
+    text = json.dumps(fields, ensure_ascii=False)
+    assert "Б.Бат" not in text and "УБ12" not in text
+    assert EF.parse(None) == {} and EF.parse("") == {}

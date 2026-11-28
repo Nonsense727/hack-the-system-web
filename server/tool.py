@@ -1,0 +1,526 @@
+"""Land tool API (/api/tool/...): the citizen parcel lookup and the journalist risk index, pilot areas only.
+
+Pilot areas: Мандал, Сэлэнгэ (04322) and Баянзүрх, Улаанбаатар (01110). Everything is read-only over the bundle
+(server.data). cadastre_parcels and officer_hom are optional contract datasets built by the backend
+(ew/tool/pilot.py); without them the tool still answers from parcel_details, flags and officers and says what is
+missing.
+
+Risk index (journalist view)
+  unit       grid cells of about 1.1 × 1.1 km (CELL_LAT° latitude × CELL_LON° longitude)
+  parcels    cadastral parcels first registered from `since` on; bulk-import days are not allocations and are left out
+  component  share of those parcels that carry at least one flag of the component's signals
+             (election: registered in the 6 months before an election day, the S2 window)
+  rank       percentile of each share among cells with at least MIN_PARCELS parcels (a share of 0 scores 0)
+  index      mean of the component percentiles (equal weights; the browser re-weights and tests the rank's stability)
+The index ranks places to look at first. It is not evidence of wrongdoing.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from functools import lru_cache
+from statistics import median
+
+from server import data as D
+from server.dashboard import clean_number, parse_json
+
+PILOT = ("04322", "01110")
+CELL_LAT, CELL_LON = 0.01, 0.015
+MIN_PARCELS = 20
+PARCEL = re.compile(r"[0-9]{4,20}\Z")
+OFFICER = re.compile(r"[А-ЯӨҮЁа-яөүёA-Za-z.\- ]{2,80}\Z")
+CELL = re.compile(r"-?[0-9]{1,6}_-?[0-9]{1,6}\Z")
+SINCE = re.compile(r"(19[89][0-9]|20[0-3][0-9])\Z")
+# Election days: backend ew/elections.json (sources and verification notes there).
+ELECTIONS = (("2012-06-28", "УИХ"), ("2012-11-21", "ИТХ"), ("2013-06-26", "Ерөнхийлөгч"), ("2016-06-29", "УИХ"),
+             ("2017-06-26", "Ерөнхийлөгч"), ("2020-06-24", "УИХ"), ("2020-10-15", "ИТХ"),
+             ("2021-06-09", "Ерөнхийлөгч"), ("2024-06-28", "УИХ"), ("2024-10-11", "ИТХ"))
+COMPONENTS = {
+    "election": (),
+    "protected": ("S3_protected_zone",),
+    "plan": ("S10a_plan_conflict", "S7b_purpose_mismatch", "S13_purpose_upgrade"),
+    "cluster": ("S12_new_cluster", "S9_oversize_batch", "S7a_split", "S1_allocation_spike"),
+    "project": ("S4_parcel_before_project",),
+    "procedure": ("S16_noncompetitive", "S14_decision_before_app", "S6_unregistered_dispute", "S15_repeat_free"),
+}
+OFFICER_METRICS = ("parcels", "decisions", "grants", "active_days", "max_parcels_day", "before_app_share",
+                   "noncompetitive_share", "flagged_share", "high_value_share", "entity_parcels", "value_median_mnt")
+MASKED_NAME = re.compile(r"(?:[А-ЯӨҮЁA-Z]\.\s*){1,2}\Z|.{0,2}\Z")
+
+
+# ------------------------------------------------------------------------------------------------ helpers
+def available() -> dict:
+    datasets = D.schema()["datasets"]
+    return {"cadastre": "cadastre_parcels" in datasets, "hom": "officer_hom" in datasets}
+
+
+def _rows(db, sql, args=()) -> list[dict]:
+    result = db.execute(sql, list(args))
+    columns = [c[0] for c in result.description]
+    return [dict(zip(columns, [_clean(v) for v in row])) for row in result.fetchall()]
+
+
+def _row(db, sql, args=()) -> dict | None:
+    rows = _rows(db, sql, args)
+    return rows[0] if rows else None
+
+
+def _clean(value):
+    if isinstance(value, float):
+        return clean_number(value)
+    return value
+
+
+def status_class(text: str | None) -> str:
+    """egazar application progress → refused | granted | progress | unknown (wording as published)."""
+    if not text:
+        return "unknown"
+    lowered = text.lower()
+    if "боломжгүй" in lowered or "татгалз" in lowered:
+        return "refused"
+    if "гэрчилгээ олгох" in lowered or "өмчлөлийн бүртгэл" in lowered:
+        return "granted"
+    return "progress"
+
+
+def election_before(day: str | None) -> dict | None:
+    """The election whose 6-month pre-election window holds this date, if any."""
+    if not day or len(day) < 10:
+        return None
+    y, m, d = int(day[:4]), int(day[5:7]), int(day[8:10])
+    for date, kind in ELECTIONS:
+        ey, em, ed = int(date[:4]), int(date[5:7]), int(date[8:10])
+        start_m, start_y = em - 6, ey
+        if start_m <= 0:
+            start_m, start_y = start_m + 12, ey - 1
+        if (start_y, start_m, ed) < (y, m, d) <= (ey, em, ed):
+            return {"date": date, "type": kind}
+    return None
+
+
+def company_name(name: str | None) -> str | None:
+    """Legal-entity names only; egazar masks some names to initials, which are dropped."""
+    if not name or MASKED_NAME.fullmatch(name.strip()):
+        return None
+    return name.strip()
+
+
+def cell_of(lat, lon) -> str:
+    return f"{math.floor(lat / CELL_LAT)}_{math.floor(lon / CELL_LON)}"
+
+
+def cell_bounds(cell: str) -> list[float]:
+    iy, ix = (int(v) for v in cell.split("_"))
+    return [round(iy * CELL_LAT, 6), round(ix * CELL_LON, 6), round((iy + 1) * CELL_LAT, 6), round((ix + 1) * CELL_LON, 6)]
+
+
+def signal_names() -> dict:
+    try:
+        return D.texts().get("published_names") or {}
+    except (KeyError, ValueError):
+        return {}
+
+
+# ------------------------------------------------------------------------------------------------ areas
+def areas(db) -> dict:
+    have = available()
+    out = []
+    for code in PILOT:
+        place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [code]) or {}
+        crawled = _row(db, "SELECT count(*) n, count(DISTINCT officer) officers FROM parcel_details WHERE au2 = ?", [code])
+        flagged = db.execute("SELECT count(DISTINCT parcel_id) FROM flags WHERE au2 = ? AND parcel_id IS NOT NULL",
+                             [code]).fetchone()[0]
+        auctions = _row(db, "SELECT count(*) n, count(*) FILTER (WHERE single_participant) single FROM auctions "
+                            "WHERE au2 = ?", [code])
+        current = db.execute("SELECT count(*) FILTER (WHERE is_current) FROM cadastre_parcels WHERE au2 = ?",
+                             [code]).fetchone()[0] if have["cadastre"] else None
+        out.append({"au2": code, "name": place.get("au2_name"), "province": place.get("au1_name"),
+                    "current_parcels": current, "crawled_parcels": crawled["n"], "officers": crawled["officers"],
+                    "flagged_parcels": flagged, "auctions": auctions["n"], "single_participant": auctions["single"],
+                    "examples": examples(db, code, have)})
+    m = D.manifest()
+    return {"areas": out, "datasets": have, "generated_at": m.get("generated_at"), "min_parcels": MIN_PARCELS,
+            "components": {k: list(v) for k, v in COMPONENTS.items()},
+            "elections": [{"date": d, "type": t} for d, t in ELECTIONS]}
+
+
+def examples(db, code: str, have: dict) -> list[dict]:
+    """Three parcels that show what the lookup can tell: much data, a refusal or open application, crawl not reached."""
+    picks = []
+    rich = _row(db, """
+        SELECT d.parcel_id FROM parcel_details d JOIN flags f USING (parcel_id)
+        WHERE d.au2 = ? AND d.officer IS NOT NULL
+        GROUP BY d.parcel_id ORDER BY count(DISTINCT f.signal_id) DESC, d.parcel_id LIMIT 1""", [code])
+    if rich:
+        picks.append({"parcel_id": rich["parcel_id"], "kind": "rich"})
+    for row in _rows(db, "SELECT parcel_id, app_status FROM parcel_details WHERE au2 = ? AND app_status IS NOT NULL "
+                         "ORDER BY app_status_date DESC NULLS LAST, parcel_id", [code]):
+        if status_class(row["app_status"]) in ("refused", "progress") and row["parcel_id"] not in [p["parcel_id"] for p in picks]:
+            picks.append({"parcel_id": row["parcel_id"], "kind": status_class(row["app_status"])})
+            break
+    if have["cadastre"]:
+        plain = _row(db, """
+            SELECT c.parcel_id FROM cadastre_parcels c
+            WHERE c.au2 = ? AND c.is_current AND NOT c.bulk_day AND c.valid_from >= '2020-01-01'
+              AND c.parcel_id NOT IN (SELECT parcel_id FROM parcel_details)
+            ORDER BY c.valid_from DESC, c.parcel_id LIMIT 1""", [code])
+        if plain:
+            picks.append({"parcel_id": plain["parcel_id"], "kind": "not_crawled"})
+    return picks
+
+
+# ------------------------------------------------------------------------------------------------ parcel
+def parcel(db, pid: str) -> dict:
+    have = available()
+    cad = _row(db, "SELECT * FROM cadastre_parcels WHERE parcel_id = ?", [pid]) if have["cadastre"] else None
+    det = _row(db, "SELECT * FROM parcel_details WHERE parcel_id = ?", [pid])
+    flags = _rows(db, "SELECT signal_id, period, description, geometry, lon, lat, au2 FROM flags WHERE parcel_id = ? "
+                      "ORDER BY period, signal_id", [pid])
+    if not (cad or det or flags):
+        return {"found": False, "parcel_id": pid, "datasets": have}
+    au2 = (cad or det or flags[0])["au2"]
+    place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) or {}
+    names = signal_names()
+    geometry = next((parse_json(f["geometry"], None) for f in flags if f.get("geometry")), None)
+    lon = (cad or {}).get("lon") or next((f["lon"] for f in flags if f.get("lon") is not None), None)
+    lat = (cad or {}).get("lat") or next((f["lat"] for f in flags if f.get("lat") is not None), None)
+    signals = []
+    for f in flags:
+        signals.append({"signal_id": f["signal_id"], "name": names.get(f["signal_id"], f["signal_id"]),
+                        "period": f["period"], "description": f["description"],
+                        "component": next((c for c, s in COMPONENTS.items() if f["signal_id"] in s), None)})
+    detail = None
+    if det:
+        detail = {k: det.get(k) for k in ("right_type", "app_no", "app_registered", "app_type", "app_status",
+                                          "app_status_date", "officer", "decision_no", "decision_date",
+                                          "days_decision_after_app", "decided_before_app", "grant_app",
+                                          "landuse_desc", "area_m2", "owner_is_entity", "repeat_free",
+                                          "base_price_ha", "auction_start_price", "plans_n", "has_soum_plan",
+                                          "has_protection_zone")}
+        detail["status_class"] = status_class(det.get("app_status"))
+        detail["company"] = company_name(det.get("entity_name")) if det.get("owner_is_entity") else None
+    officer = officer_brief(db, det["officer"], au2, have) if det and det.get("officer") else None
+    history = parcel_history(db, pid, cad) if cad else None
+    first_day = (cad or {}).get("valid_from") or (det or {}).get("valid_from")
+    return {"found": True, "parcel_id": pid, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
+            "pilot": au2 in PILOT, "datasets": have, "lon": lon, "lat": lat, "geometry": geometry,
+            "cadastre": cad, "detail": detail, "signals": signals, "officer": officer, "history": history,
+            "election": election_before(first_day) if not (cad or {}).get("bulk_day") else None,
+            "events": parcel_events(cad, det, signals)}
+
+
+def parcel_history(db, pid: str, cad: dict) -> dict:
+    """Earlier ids (old_parcel_id chain), later ids (records that name this one as old) and records at the same point."""
+    before, seen, current = [], {pid}, cad.get("old_parcel_id")
+    while current and current not in seen and len(before) < 6:
+        seen.add(current)
+        row = _row(db, "SELECT parcel_id, old_parcel_id, valid_from, valid_till, is_current, landuse_desc, area_m2 "
+                       "FROM cadastre_parcels WHERE parcel_id = ?", [current])
+        if not row:
+            before.append({"parcel_id": current, "outside": True})
+            break
+        before.append(row)
+        current = row.get("old_parcel_id")
+    after = _rows(db, "SELECT parcel_id, valid_from, valid_till, is_current, landuse_desc, area_m2 FROM cadastre_parcels "
+                      "WHERE old_parcel_id = ? ORDER BY valid_from, parcel_id LIMIT 20", [pid])
+    same_place = []
+    if cad.get("lat") is not None and cad.get("lon") is not None:
+        same_place = _rows(db, """
+            SELECT parcel_id, valid_from, valid_till, is_current, landuse_desc, area_m2 FROM cadastre_parcels
+            WHERE au2 = ? AND parcel_id <> ? AND abs(lat - ?) < 0.0001 AND abs(lon - ?) < 0.00015
+            ORDER BY valid_from, parcel_id LIMIT 12""", [cad["au2"], pid, cad["lat"], cad["lon"]])
+    return {"before": before, "after": after, "same_place": same_place}
+
+
+def parcel_events(cad: dict | None, det: dict | None, signals: list[dict]) -> list[dict]:
+    events = []
+    if cad:
+        if cad.get("valid_from"):
+            events.append({"date": cad["valid_from"], "kind": "registered", "bulk": bool(cad.get("bulk_day")),
+                           "source": "cadastre"})
+        if cad.get("valid_till"):
+            events.append({"date": cad["valid_till"], "kind": "ended", "source": "cadastre"})
+    if det:
+        if det.get("app_registered"):
+            events.append({"date": det["app_registered"], "kind": "application", "text": det.get("app_type"),
+                           "number": det.get("app_no"), "source": "egazar"})
+        if det.get("decision_date"):
+            events.append({"date": det["decision_date"], "kind": "decision", "number": det.get("decision_no"),
+                           "text": det.get("officer"), "source": "egazar"})
+        if det.get("app_status_date"):
+            events.append({"date": det["app_status_date"], "kind": "status", "text": det.get("app_status"),
+                           "status_class": status_class(det.get("app_status")), "source": "egazar"})
+    for s in signals:
+        if s["period"] and s["period"] != "all":
+            events.append({"date": s["period"], "kind": "signal", "text": s["name"], "source": "flags"})
+    return sorted(events, key=lambda e: (e["date"], e["kind"]))
+
+
+# ------------------------------------------------------------------------------------------------ officer
+def hom_candidates(db, name: str, au2: str, have: dict, limit: int | None = None) -> dict:
+    if not have["hom"]:
+        return {"available": False, "close": [], "others": 0}
+    rows = _rows(db, "SELECT hom_name, organization, position, years, land_related, same_area FROM officer_hom "
+                     "WHERE officer = ? AND au2 = ? ORDER BY land_related DESC, same_area DESC, hom_name", [name, au2])
+    close = [dict(r, years=parse_json(r["years"], [])) for r in rows if r["land_related"] or r["same_area"]]
+    return {"available": True, "close": close[:limit] if limit else close, "others": len(rows) - len(close)}
+
+
+def officer_brief(db, name: str, au2: str, have: dict) -> dict:
+    prof = _row(db, "SELECT parcels, decisions, max_parcels_day, busiest_day, flagged_share, before_app_share "
+                    "FROM officers WHERE officer = ? AND au2 = ?", [name, au2])
+    return {"name": name, "au2": au2, "profile": prof, "hom": hom_candidates(db, name, au2, have, limit=2)}
+
+
+def officer(db, au2: str, name: str) -> dict:
+    have = available()
+    prof = _row(db, "SELECT * FROM officers WHERE officer = ? AND au2 = ?", [name, au2])
+    decisions = _rows(db, """
+        SELECT d.parcel_id, d.app_type, d.app_status, d.app_status_date, d.app_registered, d.decision_date,
+               d.decision_no, d.days_decision_after_app, d.decided_before_app, d.right_type, d.landuse_desc, d.area_m2,
+               (SELECT count(DISTINCT f.signal_id) FROM flags f WHERE f.parcel_id = d.parcel_id) n_signals
+        FROM parcel_details d WHERE d.officer = ? AND d.au2 = ?
+        ORDER BY coalesce(d.app_status_date, d.decision_date) DESC NULLS LAST, d.parcel_id""", [name, au2])
+    if not prof and not decisions:
+        return {"found": False, "name": name, "au2": au2}
+    for row in decisions:
+        row["status_class"] = status_class(row["app_status"])
+    by_status = {k: sum(1 for r in decisions if r["status_class"] == k) for k in ("progress", "refused", "granted", "unknown")}
+    by_year: dict[str, int] = {}
+    for row in decisions:
+        year = (row.get("decision_date") or "")[:4]
+        if year:
+            by_year[year] = by_year.get(year, 0) + 1
+    peers = _rows(db, f"SELECT {', '.join(OFFICER_METRICS)} FROM officers WHERE au2 = ? AND officer <> ? AND parcels >= 5",
+                  [au2, name])
+    peer_median = {}
+    for metric in OFFICER_METRICS:
+        values = [r[metric] for r in peers if isinstance(r.get(metric), (int, float))]
+        peer_median[metric] = median(values) if values else None
+    place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) or {}
+    crawled = db.execute("SELECT count(*) FROM parcel_details WHERE au2 = ?", [au2]).fetchone()[0]
+    current = db.execute("SELECT count(*) FILTER (WHERE is_current) FROM cadastre_parcels WHERE au2 = ?",
+                         [au2]).fetchone()[0] if have["cadastre"] else None
+    companies = parse_json((prof or {}).get("companies"), [])
+    return {"found": True, "name": name, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
+            "datasets": have, "profile": {k: (prof or {}).get(k) for k in (*OFFICER_METRICS, "busiest_day", "busiest_year",
+                                                                           "first_decision", "last_decision")},
+            "peer_median": peer_median, "peers": len(peers),
+            "companies": [c for c in companies if isinstance(c, dict) and company_name(c.get("name"))],
+            "by_status": by_status, "by_year": dict(sorted(by_year.items())), "decisions": decisions[:300],
+            "hom": hom_candidates(db, name, au2, have),
+            "coverage": {"officer_parcels": len(decisions), "area_crawled": crawled, "area_current": current}}
+
+
+# ------------------------------------------------------------------------------------------------ index
+def _base_sql(have: dict) -> tuple[str, str]:
+    """(CTE body for the area's parcels with a cell, mode). Rates need the cadastre; without it, flagged parcels only."""
+    if have["cadastre"]:
+        return ("""
+            SELECT parcel_id, lat, lon, valid_from
+            FROM cadastre_parcels
+            WHERE au2 = $au2 AND NOT bulk_day AND lat IS NOT NULL AND lon IS NOT NULL AND valid_from >= $since_day""",
+                "rates")
+    return ("""
+        SELECT parcel_id, any_value(lat) lat, any_value(lon) lon, NULL::VARCHAR valid_from
+        FROM flags WHERE au2 = $au2 AND parcel_id IS NOT NULL AND lat IS NOT NULL
+          AND (period = 'all' OR left(period, 4) >= $since_year)
+        GROUP BY parcel_id""", "counts")
+
+
+def parcel_components(db, au2: str, since: int, have: dict):
+    """One row per parcel of the area (cell, valid_from) with the set of components it carries."""
+    base, mode = _base_sql(have)
+    mapping = ", ".join(f"('{s}', '{c}')" for c, sigs in COMPONENTS.items() for s in sigs)
+    windows = " OR ".join(f"(b.valid_from > strftime(DATE '{d}' - INTERVAL 6 MONTH, '%Y-%m-%d') AND b.valid_from <= '{d}')"
+                          for d, _ in ELECTIONS)
+    sql = f"""
+        WITH b AS ({base}),
+        sig AS (
+            SELECT DISTINCT parcel_id, signal_id FROM flags
+            WHERE au2 = $au2 AND parcel_id IS NOT NULL AND (period = 'all' OR left(period, 4) >= $since_year)
+            UNION
+            SELECT parcel_id, 'S14_decision_before_app' FROM parcel_details WHERE au2 = $au2 AND decided_before_app),
+        m (signal_id, component) AS (VALUES {mapping}),
+        pc AS (
+            SELECT DISTINCT sig.parcel_id, m.component FROM sig JOIN m USING (signal_id)
+            UNION
+            SELECT parcel_id, 'election' FROM b WHERE b.valid_from IS NOT NULL AND ({windows}))
+        SELECT b.parcel_id, b.lat, b.lon, b.valid_from, list(DISTINCT pc.component) FILTER (WHERE pc.component IS NOT NULL) comps
+        FROM b LEFT JOIN pc USING (parcel_id)
+        GROUP BY b.parcel_id, b.lat, b.lon, b.valid_from"""
+    args = {"au2": au2, "since_year": str(since), "since_day": f"{since}-01-01"}
+    if not have["cadastre"]:
+        args.pop("since_day")
+    return db.execute(sql, args).fetchall(), mode
+
+
+def _percentiles(values: list[float]) -> list[float]:
+    """Percentile rank (0–100, ties share the mean rank) of each value among the list."""
+    if len(values) < 2:
+        return [50.0 for _ in values]
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2
+        i = j + 1
+    return [round(100 * r / (len(values) - 1), 1) for r in ranks]
+
+
+def index(db, au2: str, since: int) -> dict:
+    have = available()
+    rows, mode = parcel_components(db, au2, since, have)
+    cells: dict[str, dict] = {}
+    for _pid, lat, lon, _day, comps in rows:
+        cid = cell_of(lat, lon)
+        cell = cells.setdefault(cid, {"id": cid, "n": 0, "flagged": 0, "counts": {c: 0 for c in COMPONENTS}})
+        cell["n"] += 1
+        if comps:
+            cell["flagged"] += 1
+            for c in comps:
+                cell["counts"][c] += 1
+    eligible = [c for c in cells.values() if c["n"] >= (MIN_PARCELS if mode == "rates" else 1)]
+    for c in cells.values():
+        c["shares"] = {k: round(v / c["n"], 4) if mode == "rates" and c["n"] else None for k, v in c["counts"].items()}
+        c["pct"] = {k: None for k in COMPONENTS}
+        c["bounds"] = cell_bounds(c["id"])
+    for component in COMPONENTS:
+        values = [(c["shares"][component] if mode == "rates" else c["counts"][component]) for c in eligible]
+        for c, value, p in zip(eligible, values, _percentiles(values)):
+            c["pct"][component] = p if value else 0.0     # no flagged parcel = no evidence, not a mid rank
+    for c in cells.values():
+        pcts = [p for p in c["pct"].values() if p is not None]
+        c["index"] = round(sum(pcts) / len(pcts), 1) if pcts and c in eligible else None
+    ranked = sorted(cells.values(), key=lambda c: (c["index"] is None, -(c["index"] or 0), -c["n"], c["id"]))
+    for rank, c in enumerate(ranked, 1):
+        c["rank"] = rank if c["index"] is not None else None
+    place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) or {}
+    return {"au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"), "since": since, "mode": mode,
+            "min_parcels": MIN_PARCELS, "parcels": len(rows), "eligible": len(eligible), "datasets": have,
+            "components": {k: list(v) for k, v in COMPONENTS.items()}, "cells": ranked}
+
+
+def unit(db, au2: str, cell: str, since: int) -> dict:
+    have = available()
+    whole = index(db, au2, since)
+    found = next((c for c in whole["cells"] if c["id"] == cell), None)
+    if not found:
+        return {"found": False, "au2": au2, "cell": cell}
+    rows, _ = parcel_components(db, au2, since, have)
+    inside = [(pid, day, comps or []) for pid, lat, lon, day, comps in rows if cell_of(lat, lon) == cell]
+    ids = [pid for pid, _, _ in inside]
+    details = {r["parcel_id"]: r for r in _rows(db, f"""
+        SELECT parcel_id, app_type, app_status, officer, decision_date, decision_no, owner_is_entity, entity_name,
+               landuse_desc, area_m2 FROM parcel_details WHERE parcel_id IN (SELECT unnest(?::VARCHAR[]))""", [ids])}
+    landuse = {r["parcel_id"]: r for r in _rows(db, """
+        SELECT parcel_id, landuse_desc, area_m2 FROM cadastre_parcels WHERE parcel_id IN (SELECT unnest(?::VARCHAR[]))""",
+                                              [ids])} if have["cadastre"] else {}
+    parcels = []
+    for pid, day, comps in inside:
+        d, c = details.get(pid, {}), landuse.get(pid, {})
+        parcels.append({"parcel_id": pid, "valid_from": day, "components": sorted(comps),
+                        "landuse_desc": d.get("landuse_desc") or c.get("landuse_desc"),
+                        "area_m2": d.get("area_m2") or c.get("area_m2"), "officer": d.get("officer"),
+                        "app_type": d.get("app_type"), "status_class": status_class(d.get("app_status")) if d else None,
+                        "company": company_name(d.get("entity_name")) if d.get("owner_is_entity") else None,
+                        "election": election_before(day)})
+    parcels.sort(key=lambda p: (-len(p["components"]), -(p["officer"] is not None), p["valid_from"] or "", p["parcel_id"]))
+    officers: dict[str, int] = {}
+    companies: dict[str, int] = {}
+    for p in parcels:
+        if p["officer"]:
+            officers[p["officer"]] = officers.get(p["officer"], 0) + 1
+        if p["company"]:
+            companies[p["company"]] = companies.get(p["company"], 0) + 1
+    return {"found": True, "au2": au2, "place": whole["place"], "since": since, "mode": whole["mode"], "cell": found,
+            "cells_ranked": whole["eligible"], "crawled": len(details), "datasets": have,
+            "parcels": parcels[:120], "parcels_total": len(parcels),
+            "officers": sorted(({"name": k, "parcels": v} for k, v in officers.items()), key=lambda o: -o["parcels"]),
+            "companies": sorted(({"name": k, "parcels": v} for k, v in companies.items()), key=lambda o: -o["parcels"])}
+
+
+# ------------------------------------------------------------------------------------------------ graph
+@lru_cache(maxsize=2)
+def _graph(stamp):
+    graph = json.loads(D.raw("graph.json"))
+    companies: dict[str, dict] = {}
+    for node in graph.get("nodes", []):
+        if node.get("kind") == "company" and node.get("label"):
+            companies.setdefault(_norm(node["label"]), node)
+    neighbours: dict[str, list] = {}
+    nodes = {n["id"]: n for n in graph.get("nodes", [])}
+    for edge in graph.get("edges", []):
+        for a, b in ((edge["source"], edge["target"]), (edge["target"], edge["source"])):
+            if a.startswith("company:") and not b.startswith(("au2:", "signal:")):
+                neighbours.setdefault(a, []).append((nodes.get(b), edge.get("kind")))
+    return companies, neighbours
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"\s+", " ", name or "").strip().lower()
+
+
+def graph(db, au2: str, cell: str, since: int) -> dict:
+    have = available()
+    data = unit(db, au2, cell, since)
+    if not data.get("found"):
+        return {"found": False, "au2": au2, "cell": cell}
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+
+    def node(nid, kind, label, **extra):
+        nodes.setdefault(nid, {"id": nid, "kind": kind, "label": label, **extra})
+
+    def edge(a, b, kind, basis, source):
+        edges.append({"source": a, "target": b, "kind": kind, "basis": basis, "source_dataset": source})
+
+    root = f"cell:{cell}"
+    node(root, "cell", data["place"] or au2, rank=data["cell"].get("rank"), index=data["cell"].get("index"))
+    chosen = [p for p in data["parcels"] if p["components"] or p["officer"] or p["company"]][:30]
+    for p in chosen:
+        pid = f"parcel:{p['parcel_id']}"
+        node(pid, "parcel", p["parcel_id"], components=p["components"])
+        if not p["components"]:
+            edge(root, pid, "contains", "key", "cadastre_parcels" if have["cadastre"] else "flags")
+        for component in p["components"]:
+            cid = f"component:{component}"
+            if cid not in nodes:
+                node(cid, "component", component)
+                edge(root, cid, "contains", "key", "flags")
+            edge(pid, cid, "flagged", "key", "flags")
+        if p["officer"]:
+            oid = f"officer:{p['officer']}"
+            node(oid, "officer", p["officer"])
+            edge(pid, oid, "decided", "key", "parcel_details")
+        if p["company"]:
+            kid = f"company:{_norm(p['company'])}"
+            node(kid, "company", p["company"])
+            edge(pid, kid, "owner", "key", "parcel_details")
+    for o in [n for n in list(nodes.values()) if n["kind"] == "officer"]:
+        for i, cand in enumerate(hom_candidates(db, o["label"], au2, have)["close"][:3]):
+            hid = f"hom:{o['label']}:{i}"
+            node(hid, "official", cand["hom_name"], organization=cand["organization"], position=cand["position"])
+            edge(o["id"], hid, "name_match", "name", "officer_hom")
+    try:
+        companies, neighbours = _graph(D.etag("graph"))
+    except (KeyError, ValueError):
+        companies, neighbours = {}, {}
+    for k in [n for n in list(nodes.values()) if n["kind"] == "company"]:
+        match = companies.get(_norm(k["label"]))
+        if not match:
+            continue
+        rid = f"registry:{match['id']}"
+        node(rid, "registry_company", match["label"], status=match.get("status"), ownership=match.get("ownership"))
+        edge(k["id"], rid, "name_match", "name", "graph.json")
+        for other, kind in neighbours.get(match["id"], [])[:8]:
+            if other:
+                node(f"registry:{other['id']}", other["kind"], other.get("label") or other["id"])
+                edge(rid, f"registry:{other['id']}", kind or "linked", "key", "graph.json")
+    return {"found": True, "au2": au2, "cell": cell, "since": since, "nodes": list(nodes.values()), "edges": edges,
+            "parcels_shown": len(chosen), "parcels_total": data["parcels_total"]}

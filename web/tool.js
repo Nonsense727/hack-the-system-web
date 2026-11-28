@@ -1,0 +1,643 @@
+"use strict";
+// Land tool (tool.html): citizen parcel lookup and journalist risk index for the pilot areas.
+// Data: /api/tool/* (server/tool.py) and /api/live (egazar, one record). UI text: web/i18n/mn.json (tool.*).
+
+const MN = JSON.parse(document.getElementById("mn-messages").textContent);
+const COMPONENTS = ["election", "protected", "plan", "cluster", "project", "procedure"];
+const SINCE_OPTIONS = ["2012", "2016", "2020", "2024"];
+const view = document.getElementById("view");
+const tooltip = document.getElementById("tooltip");
+let AREAS = null;
+let routeToken = 0;
+let maps = [];
+
+// ------------------------------------------------------------------------------------------- helpers
+function t(key, values = {}) {
+  const text = MN["tool." + key] ?? MN[key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+}
+const numberFormats = [0, 1, 2].map(digits => new Intl.NumberFormat("en-US", {maximumFractionDigits: digits}));
+function num(value, digits = 0) {
+  if (!Number.isFinite(value)) return t("value.missing");
+  return numberFormats[digits].formatToParts(value).map(p => p.type === "group" ? " " : p.value).join("");
+}
+function share(value, digits = 0) {
+  return Number.isFinite(value) ? num(value * 100, digits) + "%" : t("value.missing");
+}
+function h(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+const ICON = {
+  search: "M9.5 3a6.5 6.5 0 0 1 5.16 10.45l5.2 5.2-1.42 1.41-5.19-5.2A6.5 6.5 0 1 1 9.5 3Zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
+  back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z",
+  news: "M4 4h13v4h3v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Zm2 2v12h11V6H6Zm2 2h7v3H8V8Zm0 5h7v1.5H8V13Zm0 3h5v1.5H8V16Z",
+  open: "M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42L17.59 5H14V3ZM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
+  download: "M5 20h14v-2H5v2Zm7-3 5-5-1.41-1.41L13 13.17V4h-2v9.17l-2.59-2.58L7 12l5 5Z",
+  copy: "M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1Zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm0 16H8V7h11v14Z",
+};
+function svgIcon(path) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", path);
+  svg.append(p);
+  return svg;
+}
+const store = {
+  get(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode: keep in memory only */ } },
+};
+const cache = new Map();
+function api(path) {
+  if (!cache.has(path)) {
+    const request = fetch(path, {headers: {Accept: "application/json"}}).then(async response => {
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw Object.assign(new Error(body.error || t("error")), {status: response.status});
+      return body;
+    });
+    cache.set(path, request);
+    request.catch(() => cache.delete(path));
+  }
+  return cache.get(path);
+}
+function areaCode() {
+  const saved = store.get("gazar-area", "04322");
+  return AREAS && AREAS.areas.some(a => a.au2 === saved) ? saved : (AREAS ? AREAS.areas[0].au2 : saved);
+}
+function areaInfo(code) { return AREAS.areas.find(a => a.au2 === code) || AREAS.areas[0]; }
+function signalName(id) { return MN["ui.signal." + String(id).split("_")[0]] || id; }
+function dateText(raw) { return raw ? String(raw).slice(0, 10) : t("value.missing"); }
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function paint(token, ...nodes) {
+  if (token !== routeToken) return false;
+  view.replaceChildren(...nodes.flat().filter(node => node != null && node !== false));
+  return true;
+}
+function back(href) { return h("a", {class: "back", href}, svgIcon(ICON.back), t("back")); }
+function card(title, ...children) { return h("section", {class: "card"}, title ? h("h2", {text: title}) : null, children); }
+function kv(pairs) {
+  return h("dl", {class: "kv"}, pairs.filter(([, v]) => v != null && v !== "").map(([k, v]) => [h("dt", {text: k}), h("dd", null, v)]));
+}
+function statusBadge(cls, text) { return h("span", {class: `badge status-${cls}`}, text || t("status." + cls)); }
+function areaSwitch(onChange) {
+  const current = areaCode();
+  return h("div", {class: "segmented", role: "group", "aria-label": t("area.label")},
+    AREAS.areas.map(a => h("button", {type: "button", "aria-pressed": String(a.au2 === current),
+      onclick: () => { store.set("gazar-area", a.au2); onChange(a.au2); }}, a.name)));
+}
+function downloadCsv(name, rows) {
+  if (!rows.length) return;
+  const columns = Object.keys(rows[0]);
+  const quote = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const text = [columns.join(","), ...rows.map(r => columns.map(c => quote(Array.isArray(r[c]) ? r[c].join(" ") : r[c])).join(","))].join("\n");
+  const link = h("a", {href: URL.createObjectURL(new Blob(["﻿" + text], {type: "text/csv"})), download: name});
+  document.body.append(link);
+  link.click();
+  setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+}
+
+// ------------------------------------------------------------------------------------------- maps
+function clearMaps() { maps.forEach(m => m.remove()); maps = []; }
+function baseMap(element) {
+  const map = L.map(element, {scrollWheelZoom: false, attributionControl: true});
+  map.attributionControl.setPrefix(false);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>'}).addTo(map);
+  maps.push(map);
+  return map;
+}
+function rampColor(score) {
+  if (score == null) return cssVar("--ramp-none");
+  return cssVar("--ramp-" + Math.min(5, Math.floor(score / 20) + 1));
+}
+
+// ------------------------------------------------------------------------------------------- router
+function markNav(section) {
+  document.querySelectorAll("[data-nav]").forEach(a => {
+    if (a.dataset.nav === section) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+}
+async function route() {
+  const token = ++routeToken;
+  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const params = new URLSearchParams(query || "");
+  const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", journalist: "journalist", unit: "journalist"}[parts[0]];
+  markNav(section);
+  clearMaps();
+  tooltip.hidden = true;
+  view.replaceChildren(h("div", {class: "progress", role: "progressbar", "aria-label": t("loading")}));
+  try {
+    if (!AREAS) {
+      AREAS = await api("/api/tool/areas");
+      document.getElementById("data-date").textContent = t("updated", {date: dateText(AREAS.generated_at)});
+    }
+    if (parts[0] === "citizen") return citizenPage(token);
+    if (parts[0] === "parcel" && parts[1]) return await parcelPage(token, parts[1]);
+    if (parts[0] === "officer" && parts[2]) return await officerPage(token, parts[1], parts[2]);
+    if (parts[0] === "journalist") return await journalistPage(token, params);
+    if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
+    return homePage(token);
+  } catch (error) {
+    paint(token, h("div", {class: "note warn", role: "alert"}, error.message || t("error")));
+  }
+}
+
+// ------------------------------------------------------------------------------------------- home
+function homePage(token) {
+  const tile = (href, icon, title, text) => h("a", {class: "home-card", href},
+    h("span", {class: "icon"}, svgIcon(icon)), h("h2", {text: title}), h("p", {text: text}), h("span", {class: "go", text: title + " →"}));
+  paint(token,
+    h("section", {class: "page-head"}, h("div", null, h("h1", {text: t("title")}), h("p", {text: t("tagline")}))),
+    h("div", {class: "home-cards"},
+      tile("#/citizen", ICON.person, t("nav.citizen"), t("home.citizen.text")),
+      tile("#/journalist", ICON.news, t("nav.journalist"), t("home.journalist.text"))),
+    h("p", {class: "small muted", text: t("home.areas")}));
+}
+
+// ------------------------------------------------------------------------------------------- citizen
+function citizenPage(token) {
+  const area = areaInfo(areaCode());
+  const input = h("input", {id: "parcel-id", inputmode: "numeric", autocomplete: "off", spellcheck: "false",
+    placeholder: area.examples[0]?.parcel_id || ""});
+  const problem = h("p", {class: "small", role: "alert", hidden: true, style: {color: "var(--error)"}});
+  const form = h("form", {class: "search-row", onsubmit: event => {
+    event.preventDefault();
+    const value = input.value.replace(/\s+/g, "");
+    if (!/^\d{4,20}$/.test(value)) { problem.textContent = t("search.bad"); problem.hidden = false; return; }
+    location.hash = "#/parcel/" + value;
+  }}, h("div", {class: "field"}, h("label", {for: "parcel-id", text: t("search.label")}), input),
+  h("button", {class: "btn filled big", type: "submit"}, svgIcon(ICON.search), t("search.button")));
+  const examples = h("div", {class: "chips"}, area.examples.map(ex =>
+    h("a", {class: "chip", href: "#/parcel/" + ex.parcel_id}, h("span", {class: "num", text: ex.parcel_id}), t("example." + ex.kind))));
+  paint(token,
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: t("nav.citizen")}), h("p", {text: t("home.citizen.text")})),
+      areaSwitch(() => route())),
+    h("section", {class: "card stack"}, form, problem,
+      h("div", {class: "stack", style: {gap: "8px"}}, h("h3", {text: t("search.examples")}), examples),
+      h("p", {class: "small muted", text: t("area.stats", {current: num(area.current_parcels), crawled: num(area.crawled_parcels),
+        officers: num(area.officers)})})));
+}
+
+function detailPairs(d, company) {
+  return [
+    [t("field.appType"), d.app_type],
+    [t("field.appNo"), d.app_no ? h("span", {class: "num", text: d.app_no}) : null],
+    [t("field.appRegistered"), d.app_registered ? dateText(d.app_registered) : null],
+    [t("field.progress"), d.app_status ? h("span", null, statusBadge(d.status_class || "unknown"), " ", d.app_status,
+      d.app_status_date ? ` (${dateText(d.app_status_date)})` : "") : null],
+    [t("field.decision"), d.decision_no || d.decision_date ? t("value.decision", {no: d.decision_no || "—", date: dateText(d.decision_date)}) : null],
+    [t("field.days"), Number.isFinite(d.days_decision_after_app) ? h("span", null, t("value.days", {n: num(d.days_decision_after_app)}),
+      d.decided_before_app ? [" ", h("span", {class: "badge warn", text: t("badge.beforeApp")})] : null) : null],
+    [t("field.right"), d.right_type],
+    [t("field.owner"), d.owner_is_entity == null ? null : d.owner_is_entity ? (company || t("value.entity")) : t("value.citizen")],
+    [t("field.price"), Number.isFinite(d.auction_start_price) ? t("value.mnt", {n: num(d.auction_start_price)}) : null],
+    [t("field.plans"), Number.isFinite(d.plans_n) ? num(d.plans_n) : (Array.isArray(d.plans) ? num(d.plans.length) : null)],
+  ];
+}
+
+function liveBlock(pid) {
+  const out = h("div", {class: "stack", style: {gap: "12px"}});
+  const button = h("button", {class: "btn tonal", type: "button"}, t("live.button"));
+  const link = h("a", {class: "btn text", href: "https://egazar.gov.mn/map?parcel_no=" + encodeURIComponent(pid),
+    target: "_blank", rel: "noopener noreferrer"}, svgIcon(ICON.open), t("live.open"));
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    out.replaceChildren(h("p", {class: "small muted", text: t("live.loading")}));
+    try {
+      const response = await fetch("/api/live?source=egazar&id=" + encodeURIComponent(pid));
+      const data = await response.json();
+      if (response.status === 429) throw new Error(t("live.busy"));
+      if (!response.ok) throw new Error(t("live.error"));
+      if (!data.found) { out.replaceChildren(h("p", {class: "note", text: t("live.notFound")})); return; }
+      const f = data.fields || {};
+      f.status_class = statusClass(f.app_status);
+      out.replaceChildren(kv([[t("field.landuse"), f.landuse_desc], [t("field.area"), Number.isFinite(f.area_m2) ? t("value.m2", {n: num(f.area_m2)}) : null],
+        ...detailPairs(f, null)]), h("p", {class: "small muted", text: t("live.note", {time: String(data.fetched_at).replace("T", " ").slice(0, 16)})}));
+    } catch (error) {
+      out.replaceChildren(h("p", {class: "note warn", text: error.message || t("live.error")}));
+      button.disabled = false;
+    }
+  });
+  return h("div", {class: "stack", style: {gap: "12px"}}, h("div", {class: "search-row"}, button, link), out);
+}
+function statusClass(text) {
+  if (!text) return "unknown";
+  const lowered = text.toLowerCase();
+  if (lowered.includes("боломжгүй") || lowered.includes("татгалз")) return "refused";
+  if (lowered.includes("гэрчилгээ олгох") || lowered.includes("өмчлөлийн бүртгэл")) return "granted";
+  return "progress";
+}
+
+async function parcelPage(token, pid) {
+  const p = await api("/api/tool/parcel?id=" + encodeURIComponent(pid));
+  if (!p.found) {
+    return paint(token, back("#/citizen"), h("section", {class: "page-head"}, h("h1", {text: t("parcel.title", {id: pid})})),
+      h("div", {class: "stack"}, h("p", {class: "note", text: t("parcel.notFound", {id: pid})}), card(t("section.application"), liveBlock(pid))));
+  }
+  if (p.pilot) store.set("gazar-area", p.au2);
+  const cad = p.cadastre || {}, d = p.detail;
+  const badges = h("div", {class: "chips"},
+    d ? statusBadge(d.status_class) : null,
+    p.election ? h("span", {class: "badge primary", text: t("badge.election", {election: t("election." + p.election.type), date: p.election.date})}) : null,
+    cad.bulk_day ? h("span", {class: "badge", text: t("badge.bulk")}) : null);
+  const mapBox = (p.lat != null && p.lon != null) ? h("div", {class: "map short", role: "img", "aria-label": t("section.land")}) : null;
+  const land = card(t("section.land"), mapBox, kv([
+    [t("field.landuse"), cad.landuse_desc || d?.landuse_desc],
+    [t("field.area"), Number.isFinite(cad.area_m2 ?? d?.area_m2) ? t("value.m2", {n: num(cad.area_m2 ?? d?.area_m2)}) : null],
+    [t("field.state"), p.cadastre ? (cad.is_current ? t("value.current") : t("value.endedOn", {date: dateText(cad.valid_till)})) : null],
+    [t("field.registered"), cad.valid_from ? dateText(cad.valid_from) : null],
+  ]));
+  if (mapBox) mapBox.style.marginBottom = "12px";
+  const application = card(t("section.application"),
+    d ? kv(detailPairs(d, d.company)) : h("p", {class: "note", text: t("notCrawled")}),
+    h("div", {style: {marginTop: "12px"}}, liveBlock(pid)));
+  const officer = d?.officer ? officerSummary(p.officer || {name: d.officer, au2: p.au2}) : null;
+  const signals = card(t("section.signals"),
+    p.signals.length ? h("ul", {class: "list"}, p.signals.map(s => h("li", null,
+      h("span", null, s.component ? h("span", {class: "badge plain"}, h("i", {class: "swatch", style: {background: `var(--series-${s.component})`}}),
+        t("comp." + s.component)) : null, " ", h("strong", {text: signalName(s.signal_id)}),
+        s.description ? h("span", {class: "muted", text: " · " + s.description}) : null),
+      h("span", {class: "small muted num", text: s.period === "all" ? "" : s.period})))) : h("p", {class: "muted small", text: t("signals.none")}),
+    h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("signals.note")}));
+  const left = h("div", {class: "stack"}, land, historyCard(p));
+  const right = h("div", {class: "stack"}, application, officer, signals, nextStepCard(p), sourcesCard(p));
+  if (!paint(token, back("#/citizen"),
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: t("parcel.title", {id: pid})}), h("p", {text: [p.place, p.province].filter(Boolean).join(", ")})),
+      badges),
+    p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("parcel.notPilot")}),
+    h("div", {class: "split"}, left, right))) return;
+  if (mapBox) {
+    const map = baseMap(mapBox);
+    const color = cssVar("--primary");
+    if (p.geometry) {
+      const layer = L.geoJSON(p.geometry, {style: {color, weight: 2, fillOpacity: 0.15}}).addTo(map);
+      map.fitBounds(layer.getBounds(), {maxZoom: 18, padding: [20, 20]});
+    } else {
+      L.circleMarker([p.lat, p.lon], {radius: 8, color: cssVar("--surface-lowest"), weight: 2, fillColor: color, fillOpacity: 1}).addTo(map);
+      map.setView([p.lat, p.lon], 16);
+    }
+  }
+}
+
+function officerSummary(o) {
+  const prof = o.profile || {};
+  const hom = o.hom || {};
+  return card(t("section.officer"),
+    h("p", null, h("a", {href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name)),
+    prof.parcels != null ? h("p", {class: "small muted", text: t("officer.summary", {parcels: num(prof.parcels), max: num(prof.max_parcels_day)})}) : null,
+    homBlock(hom, true),
+    h("a", {class: "btn outlined", style: {marginTop: "12px"}, href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`}, t("officer.open")));
+}
+function homBlock(hom, compact) {
+  if (!hom || hom.available === false) return h("p", {class: "small muted", text: t("officer.homMissing")});
+  const rows = compact ? (hom.close || []).slice(0, 2) : (hom.close || []);
+  return h("div", {class: "stack", style: {gap: "6px", marginTop: "8px"}},
+    h("h3", {text: t("officer.hom")}),
+    rows.length ? h("ul", {class: "list"}, rows.map(c => h("li", null,
+      h("span", null, h("strong", {text: c.hom_name}), h("span", {class: "muted", text: ` · ${c.organization || ""}${c.position ? ", " + c.position : ""}`})),
+      h("span", {class: "small muted num", text: (c.years || []).join(", ")})))) : h("p", {class: "small muted", text: t("officer.homNone")}),
+    rows.length ? h("p", {class: "small muted", text: t("officer.homNote")}) : null,
+    hom.others ? h("p", {class: "small muted", text: t("officer.homOthers", {n: num(hom.others)})}) : null);
+}
+
+function historyCard(p) {
+  const history = p.history || {before: [], after: [], same_place: []};
+  const link = row => row.outside || !/^\d{10}$/.test(row.parcel_id)
+    ? h("span", null, h("span", {class: "num", text: row.parcel_id}), h("span", {class: "muted", text: " · " + t("history.outside")}))
+    : h("a", {href: "#/parcel/" + row.parcel_id, class: "num"}, row.parcel_id);
+  const describe = row => [row.valid_from ? dateText(row.valid_from) : null, row.landuse_desc,
+    Number.isFinite(row.area_m2) ? t("value.m2", {n: num(row.area_m2)}) : null,
+    row.is_current === false && row.valid_till ? t("value.endedOn", {date: dateText(row.valid_till)}) : null].filter(Boolean).join(" · ");
+  const group = (title, rows) => rows && rows.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: title}),
+    h("ul", {class: "list"}, rows.map(r => h("li", null, link(r), h("span", {class: "small muted", text: describe(r)}))))) : null;
+  const events = (p.events || []).map(e => {
+    const title = t("event." + e.kind);
+    const extra = e.kind === "decision" ? [e.number ? "№" + e.number : null, e.text].filter(Boolean).join(" · ")
+      : e.kind === "application" ? [e.text, e.number].filter(Boolean).join(" · ")
+      : e.kind === "registered" && e.bulk ? t("badge.bulk") : e.text || "";
+    return h("li", {class: e.kind === "signal" ? "signal" : (["decision", "registered"].includes(e.kind) ? "key" : "")},
+      h("span", {class: "when", text: e.date}), h("strong", {text: title}), extra ? h("span", {class: "muted", text: " · " + extra}) : null);
+  });
+  const any = history.before.length || history.after.length || history.same_place.length;
+  return card(t("section.history"),
+    events.length ? h("div", {class: "stack", style: {gap: "6px"}}, h("h3", {text: t("history.events")}), h("ol", {class: "timeline"}, events)) : null,
+    h("div", {class: "stack", style: {marginTop: "12px"}},
+      group(t("history.before"), history.before), group(t("history.after"), history.after), group(t("history.samePlace"), history.same_place),
+      p.cadastre && !any ? h("p", {class: "small muted", text: t("history.none")}) : null));
+}
+
+function nextStepCard(p) {
+  const d = p.detail || {};
+  const blank = t("next.blank");
+  const letter = t("next.letterBody", {
+    recipient: t("next.recipient"), appDate: d.app_registered ? dateText(d.app_registered) : blank, appNo: d.app_no || blank,
+    parcel: p.parcel_id, place: [p.place, p.province].filter(Boolean).join(", "), status: d.app_status || blank,
+    decision: d.decision_no ? t("next.decisionCopy", {no: d.decision_no}) : t("next.decisionNone")});
+  const text = h("div", {class: "letter", text: letter});
+  const copy = h("button", {class: "btn tonal", type: "button"}, svgIcon(ICON.copy), t("next.copy"));
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(letter); copy.lastChild.textContent = t("next.copied"); } catch { /* clipboard blocked */ }
+  });
+  return card(t("section.next"), h("h3", {text: t("next.letter")}), h("p", {class: "small muted", text: t("next.letterText")}), text, copy);
+}
+
+function sourcesCard(p) {
+  const items = [];
+  if (p.cadastre) items.push(t("source.cadastre"));
+  if (p.detail) items.push(t("source.egazar"));
+  if (p.signals.length) items.push(t("source.flags"));
+  if (p.officer?.hom?.available) items.push(t("source.hom"));
+  items.push(t("source.bundle", {date: dateText(AREAS.generated_at)}));
+  return card(t("section.sources"), h("ul", {class: "list"}, items.map(i => h("li", {text: i}))));
+}
+
+// ------------------------------------------------------------------------------------------- officer
+async function officerPage(token, au2, name) {
+  const o = await api(`/api/tool/officer?au2=${encodeURIComponent(au2)}&name=${encodeURIComponent(name)}`);
+  if (!o.found) return paint(token, back("#/citizen"), h("p", {class: "note", text: t("op.notFound")}));
+  const prof = o.profile || {}, peers = o.peer_median || {};
+  const metrics = [["parcels", "n"], ["active_days", "n"], ["max_parcels_day", "n"], ["before_app_share", "p"],
+    ["noncompetitive_share", "p"], ["flagged_share", "p"], ["high_value_share", "p"]];
+  const compare = h("div", null, metrics.map(([m, kind]) => {
+    const value = prof[m], peer = peers[m];
+    const top = Math.max(Number(value) || 0, Number(peer) || 0) * 1.2 || 1;
+    const fmt = v => kind === "p" ? share(v) : num(v);
+    return h("div", {class: "comp-row"},
+      h("span", {class: "label", text: t("metric." + m)}),
+      h("div", {class: "meter", "data-tip": `${t("metric." + m)}: ${fmt(value)}\n${t("op.peerNote", {n: o.peers})} ${fmt(peer)}`},
+        h("i", {style: {width: `${Math.min(100, ((Number(value) || 0) / top) * 100)}%`}}),
+        Number.isFinite(peer) ? h("b", {style: {left: `calc(${Math.min(100, (peer / top) * 100)}% - 1px)`}}) : null),
+      h("span", {class: "vals"}, h("span", {class: "num", text: fmt(value)}), h("span", {class: "num", text: "≈ " + fmt(peer)})));
+  }), h("p", {class: "small muted", style: {marginTop: "8px"}, text: o.peers ? t("op.peerNote", {n: o.peers}) : t("op.noPeers")}));
+  const years = Object.entries(o.by_year || {});
+  const maxYear = Math.max(1, ...years.map(([, v]) => v));
+  const yearChart = years.length ? h("div", null,
+    h("div", {class: "columns"}, years.map(([y, v]) => h("div", null, h("i", {style: {height: `${(v / maxYear) * 100}%`}, "data-tip": `${y}: ${num(v)}`})))),
+    h("div", {class: "columns-axis"}, years.map(([y], i) => h("span", {text: i % Math.ceil(years.length / 5) === 0 || i === years.length - 1 ? y : ""})))) : null;
+  const decisionRow = r => h("tr", null,
+    h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num"}, r.parcel_id)),
+    h("td", {text: r.app_type || ""}), h("td", null, statusBadge(r.status_class)),
+    h("td", {class: "num", text: dateText(r.app_status_date || r.decision_date)}), h("td", {class: "num", text: num(r.n_signals)}));
+  const table = rows => h("div", {class: "table-wrap"}, h("table", null,
+    h("thead", null, h("tr", null, ["colParcel", "colType", "colStatus", "colDate", "colSignals"].map((c, i) =>
+      h("th", {class: i >= 3 ? "num" : null, text: t("op." + c)})))),
+    h("tbody", null, rows.map(decisionRow))));
+  const active = o.decisions.filter(r => r.status_class === "progress" || r.status_class === "refused");
+  const all = o.decisions.slice(0, 40);
+  const statusChips = h("div", {class: "chips"}, ["progress", "refused", "granted"].map(s =>
+    h("span", {class: `badge status-${s}`}, `${t("status." + s)}: ${num(o.by_status[s])}`)));
+  paint(token, back("#/citizen"),
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: o.name}), h("p", {text: `${t("op.title")} · ${t("op.subtitle", {place: o.place || "", province: o.province || ""})}`})),
+      statusChips),
+    h("p", {class: "note", style: {marginBottom: "16px"}, text: t("op.coverage", {crawled: num(o.coverage.area_crawled), n: num(o.coverage.officer_parcels)})}),
+    h("div", {class: "split"},
+      h("div", {class: "stack"},
+        card(t("op.compare"), compare),
+        card(`${t("op.byStatus")}: ${t("status.progress")}, ${t("status.refused")}`, active.length ? table(active) : h("p", {class: "small muted", text: t("value.missing")})),
+        card(t("op.decisions"), table(all), o.decisions.length > all.length ? h("p", {class: "small muted", text: t("op.more", {n: num(o.decisions.length - all.length)})}) : null)),
+      h("div", {class: "stack"},
+        yearChart ? card(t("op.byYear"), yearChart) : null,
+        card(t("op.companies"), o.companies.length ? h("ul", {class: "list"}, o.companies.map(c => h("li", null, h("span", {text: c.name}),
+          h("span", {class: "num muted", text: num(c.parcels)})))) : h("p", {class: "small muted", text: t("value.missing")})),
+        card(t("section.officer"), homBlock(o.hom, false)))));
+}
+
+// ------------------------------------------------------------------------------------------- journalist
+function loadWeights() {
+  try {
+    const saved = JSON.parse(store.get("gazar-weights", "{}"));
+    return Object.fromEntries(COMPONENTS.map(c => [c, Number.isFinite(saved[c]) ? saved[c] : 1]));
+  } catch { return Object.fromEntries(COMPONENTS.map(c => [c, 1])); }
+}
+function cellScore(cell, weights) {
+  let sum = 0, total = 0;
+  for (const c of COMPONENTS) {
+    const p = cell.pct[c];
+    if (p == null || !weights[c]) continue;
+    sum += weights[c] * p;
+    total += weights[c];
+  }
+  return total ? sum / total : null;
+}
+function stackBar(cell, weights) {
+  const total = COMPONENTS.reduce((s, c) => s + (cell.pct[c] == null ? 0 : weights[c]), 0) || 1;
+  return h("div", {class: "stackbar"}, COMPONENTS.filter(c => cell.pct[c] && weights[c]).map(c =>
+    h("i", {style: {width: `${(weights[c] * cell.pct[c]) / total}%`, background: `var(--series-${c})`},
+      "data-tip": `${t("comp." + c)}: ${t("u.score", {p: num(cell.pct[c])})}\n${t("u.share", {count: num(cell.counts[c]), p: share(cell.shares[c], 1)})}`})));
+}
+function seededRandom(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+}
+function topTenStability(cells, weights, runs = 200) {
+  const random = seededRandom(20261128);
+  const gauss = () => Math.sqrt(-2 * Math.log(random() || 1e-9)) * Math.cos(2 * Math.PI * random());
+  const counts = new Map();
+  for (let r = 0; r < runs; r++) {
+    const w = Object.fromEntries(COMPONENTS.map(c => [c, weights[c] * Math.exp(gauss() * 0.5)]));
+    cells.map(c => [c.id, cellScore(c, w)]).sort((a, b) => b[1] - a[1]).slice(0, 10)
+      .forEach(([id]) => counts.set(id, (counts.get(id) || 0) + 1));
+  }
+  return id => (counts.get(id) || 0) / runs;
+}
+
+async function journalistPage(token, params) {
+  const au2 = areaCode();
+  const since = SINCE_OPTIONS.includes(params.get("since")) ? params.get("since") : store.get("gazar-since", "2016");
+  const data = await api(`/api/tool/index?au2=${au2}&since=${since}`);
+  const weights = loadWeights();
+  const ranked = data.cells.filter(c => c.index != null);
+  const list = h("ol", {class: "rank-list"});
+  const mapBox = h("div", {class: "map", role: "img", "aria-label": t("j.map")});
+  const summary = h("p", {class: "small muted"});
+  const rectangles = new Map();
+  let order = [];
+
+  function redraw() {
+    order = ranked.map(c => ({cell: c, score: cellScore(c, weights)})).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+    const stable = topTenStability(ranked, weights);
+    list.replaceChildren(...order.slice(0, 40).map(({cell, score}, i) => {
+      const freq = i < 10 ? stable(cell.id) : null;
+      const item = h("li", {"data-cell": cell.id, tabindex: "0"},
+        h("span", {class: "rank", text: String(i + 1)}),
+        h("span", null, h("strong", {text: t("j.cellLabel", {rank: i + 1})}), " ",
+          freq != null ? h("span", {class: freq >= 0.7 ? "badge plain primary" : "badge plain", "data-tip": t("j.stableNote", {p: num(freq * 100)}),
+            text: freq >= 0.7 ? t("j.stable") : t("j.unstable")}) : null),
+        h("span", {class: "score", text: num(score, 1)}),
+        stackBar(cell, weights),
+        h("span", {class: "meta"}, h("span", {text: t("j.parcels", {n: num(cell.n)})}),
+          h("a", {href: `#/unit/${au2}/${cell.id}?since=${since}`, onclick: e => e.stopPropagation()}, t("j.open"))));
+      item.addEventListener("click", () => focusCell(cell.id));
+      item.addEventListener("keydown", e => { if (e.key === "Enter") location.hash = `#/unit/${au2}/${cell.id}?since=${since}`; });
+      return item;
+    }));
+    const scores = new Map(order.map(o => [o.cell.id, o.score]));
+    for (const [id, rect] of rectangles) rect.setStyle({fillColor: rampColor(scores.get(id) ?? null)});
+  }
+  function focusCell(id) {
+    list.querySelectorAll("li").forEach(li => li.classList.toggle("active", li.dataset.cell === id));
+    const rect = rectangles.get(id);
+    if (rect) { rect.openPopup(); }
+  }
+
+  const sinceSelect = h("select", {id: "since", onchange: e => { store.set("gazar-since", e.target.value); location.hash = `#/journalist?since=${e.target.value}`; }},
+    SINCE_OPTIONS.map(y => h("option", {value: y, selected: y === since}, y)));
+  const weightInputs = h("div", {class: "weights"}, COMPONENTS.map(c => {
+    const out = h("output", {text: String(weights[c])});
+    const input = h("input", {type: "range", min: "0", max: "3", step: "1", value: String(weights[c]), "aria-label": t("comp." + c)});
+    input.addEventListener("input", () => { weights[c] = Number(input.value); out.textContent = input.value;
+      store.set("gazar-weights", JSON.stringify(weights)); redraw(); });
+    return h("label", {"data-tip": t("compDesc." + c)}, h("i", {style: {background: `var(--series-${c})`}}), t("comp." + c), input, out);
+  }));
+  const reset = h("button", {class: "btn text", type: "button", onclick: () => {
+    COMPONENTS.forEach(c => { weights[c] = 1; }); store.set("gazar-weights", JSON.stringify(weights));
+    weightInputs.querySelectorAll("input").forEach(i => { i.value = "1"; i.nextSibling.textContent = "1"; }); redraw(); }}, t("j.reset"));
+  const legend = h("div", {class: "legend"}, COMPONENTS.map(c => h("span", {"data-tip": t("compDesc." + c)},
+    h("i", {style: {background: `var(--series-${c})`}}), t("comp." + c))));
+  const rampLegend = h("div", {class: "ramp-legend"}, t("j.legend"), [1, 2, 3, 4, 5].map(i =>
+    h("i", {style: {background: `var(--ramp-${i})`}, "data-tip": `${(i - 1) * 20}–${i * 20}`})), h("i", {style: {background: "var(--ramp-none)"}}),
+    h("span", {text: t("j.small", {n: data.min_parcels})}));
+  summary.textContent = t("j.summary", {parcels: num(data.parcels), eligible: num(data.eligible)});
+  const table = () => {
+    const rows = order.slice(0, 40).map(({cell, score}, i) => ({rank: i + 1, cell: cell.id, score: Math.round(score * 10) / 10, parcels: cell.n,
+      ...Object.fromEntries(COMPONENTS.map(c => [c, cell.pct[c]]))}));
+    downloadCsv(`gazar-index-${au2}-${since}.csv`, rows);
+  };
+  if (!paint(token,
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: t("j.title")}), h("p", {text: t("j.subtitle", {place: data.place || ""})})),
+      areaSwitch(() => route())),
+    h("div", {class: "toolbar"},
+      h("label", {for: "since"}, t("j.since"), sinceSelect), summary,
+      h("button", {class: "btn text", type: "button", onclick: table}, svgIcon(ICON.download), t("u.download"))),
+    data.mode === "counts" ? h("p", {class: "note warn", style: {marginBottom: "16px"}, text: t("j.countsMode")}) : null,
+    h("div", {class: "stack"},
+      h("details", {class: "card"}, h("summary", {text: t("j.method")}), h("p", {class: "small", text: t("j.methodText")}),
+        h("ul", {class: "list"}, COMPONENTS.map(c => h("li", null, h("span", null, h("strong", {text: t("comp." + c)})), h("span", {class: "small muted", text: t("compDesc." + c)}))))),
+      h("details", {class: "card"}, h("summary", {text: t("j.weights")}), weightInputs, reset),
+      h("div", {class: "split"},
+        h("section", {class: "card"}, mapBox, rampLegend),
+        h("section", {class: "card"}, h("h2", {text: t("j.list")}), legend, h("div", {style: {height: "8px"}}), list))))) return;
+  const map = baseMap(mapBox);
+  const bounds = [];
+  for (const cell of data.cells) {
+    const [s, w, n, e] = cell.bounds;
+    const rect = L.rectangle([[s, w], [n, e]], {weight: 0.5, color: cssVar("--outline"), fillOpacity: cell.index == null ? 0.25 : 0.7,
+      fillColor: rampColor(cell.index)}).addTo(map);
+    rect.bindTooltip(`${t("j.parcels", {n: num(cell.n)})}${cell.index != null ? " · " + t("j.score") + " " + num(cell.index, 1) : ""}`, {sticky: true});
+    const link = h("a", {href: `#/unit/${au2}/${cell.id}?since=${since}`}, t("j.open"));
+    rect.bindPopup(h("div", null, h("strong", {text: t("j.parcels", {n: num(cell.n)})}), h("br"), link));
+    rect.on("click", () => list.querySelectorAll("li").forEach(li => li.classList.toggle("active", li.dataset.cell === cell.id)));
+    rectangles.set(cell.id, rect);
+    bounds.push([s, w], [n, e]);
+  }
+  if (bounds.length) map.fitBounds(bounds, {padding: [16, 16]});
+  redraw();
+}
+
+// ------------------------------------------------------------------------------------------- unit
+async function unitPage(token, au2, cell, params) {
+  const since = SINCE_OPTIONS.includes(params.get("since")) ? params.get("since") : "2016";
+  const [u, g] = await Promise.all([api(`/api/tool/unit?au2=${au2}&cell=${cell}&since=${since}`),
+    api(`/api/tool/graph?au2=${au2}&cell=${cell}&since=${since}`)]);
+  if (!u.found) return paint(token, back("#/journalist"), h("p", {class: "note", text: t("u.notFound")}));
+  const c = u.cell;
+  const rows = h("div", null, COMPONENTS.map(k => h("div", {class: "comp-row"},
+    h("span", {class: "label", "data-tip": t("compDesc." + k)}, h("i", {style: {background: `var(--series-${k})`}}), t("comp." + k)),
+    h("div", {class: "meter", "data-tip": `${t("comp." + k)}: ${t("u.score", {p: num(c.pct[k])})}`},
+      h("i", {style: {width: `${c.pct[k] ?? 0}%`, background: `var(--series-${k})`}})),
+    h("span", {class: "vals"}, h("span", {text: t("u.share", {count: num(c.counts[k]), p: share(c.shares[k], 1)})}),
+      h("span", {class: "num", text: c.pct[k] == null ? "" : t("u.score", {p: num(c.pct[k])})})))));
+  const graphBox = h("div");
+  const kindsPresent = [...new Set(g.nodes.map(n => n.kind))];
+  const parcelsTable = h("div", {class: "table-wrap"}, h("table", null,
+    h("thead", null, h("tr", null, h("th", {text: t("op.colParcel")}), h("th", {text: t("field.registered")}),
+      h("th", {text: t("u.components")}), h("th", {text: t("u.officers")}))),
+    h("tbody", null, u.parcels.slice(0, 60).map(p => h("tr", null,
+      h("td", null, h("a", {href: "#/parcel/" + p.parcel_id, class: "num"}, p.parcel_id)),
+      h("td", {class: "num", text: dateText(p.valid_from)}),
+      h("td", null, h("span", {class: "legend"}, p.components.map(k => h("span", {"data-tip": t("comp." + k)}, h("i", {style: {background: `var(--series-${k})`}}))))),
+      h("td", {text: p.officer || ""}))))));
+  const exportRows = () => downloadCsv(`gazar-unit-${au2}-${cell}.csv`, u.parcels.map(p => ({parcel_id: p.parcel_id, valid_from: p.valid_from,
+    components: p.components.map(k => t("comp." + k)), landuse: p.landuse_desc, area_m2: p.area_m2, officer: p.officer, company: p.company,
+    status: p.status_class ? t("status." + p.status_class) : ""})));
+  const mapBox = h("div", {class: "map short", role: "img", "aria-label": t("j.map")});
+  if (!paint(token, back(`#/journalist?since=${since}`),
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: t("u.title", {rank: c.rank ?? "—"})}),
+        h("p", {text: t("u.subtitle", {place: u.place || "", n: num(c.n), since})})),
+      h("span", {class: "badge primary plain", text: `${t("j.score")} ${num(c.index, 1)}`})),
+    h("div", {class: "split"},
+      h("div", {class: "stack"},
+        card(t("u.components"), rows, h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("signals.note")})),
+        card(t("u.network"), networkLegend(kindsPresent, k => t("g." + k)), h("div", {style: {height: "8px"}}), graphBox,
+          h("p", {class: "small muted", style: {marginTop: "8px"}, text: `${t("u.networkNote")} ${t("u.showing", {shown: num(g.parcels_shown), total: num(g.parcels_total)})}`}))),
+      h("div", {class: "stack"},
+        h("section", {class: "card"}, mapBox),
+        card(t("u.officers"), u.officers.length ? h("ul", {class: "list"}, u.officers.map(o => h("li", null,
+          h("a", {href: `#/officer/${au2}/${encodeURIComponent(o.name)}`}, o.name), h("span", {class: "num muted", text: num(o.parcels)})))) : h("p", {class: "small muted", text: t("u.none")}),
+          h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("u.crawled", {n: num(u.crawled)})})),
+        card(t("u.companies"), u.companies.length ? h("ul", {class: "list"}, u.companies.map(o => h("li", null, h("span", {text: o.name}),
+          h("span", {class: "num muted", text: num(o.parcels)})))) : h("p", {class: "small muted", text: t("u.none")})),
+        card(t("u.parcels"), parcelsTable, h("button", {class: "btn text", type: "button", onclick: exportRows, style: {marginTop: "8px"}},
+          svgIcon(ICON.download), t("u.download"))))))) return;
+  if (g.nodes.length) {
+    drawNetwork(graphBox, g, {
+      title: t("u.network"),
+      label: n => n.kind === "component" ? t("comp." + n.label) : n.kind === "cell" ? t("u.title", {rank: c.rank ?? "—"}) : n.label,
+      tip: n => [t("g." + n.kind) + ": " + (n.kind === "component" ? t("comp." + n.label) : n.label),
+        n.organization ? `${n.organization}${n.position ? ", " + n.position : ""}` : null,
+        n.kind === "official" ? t("officer.homNote") : null].filter(Boolean).join("\n"),
+      edgeTip: e => `${e.basis === "name" ? t("g.edgeName") : t("g.edgeKey")}\n${t("g.source", {source: e.source_dataset})}`,
+      onOpen: n => {
+        if (n.kind === "parcel") location.hash = "#/parcel/" + n.label;
+        else if (n.kind === "officer") location.hash = `#/officer/${au2}/${encodeURIComponent(n.label)}`;
+      },
+    });
+  } else {
+    graphBox.replaceChildren(h("p", {class: "small muted", text: t("g.empty")}));
+  }
+  const map = baseMap(mapBox);
+  const [s, w, n, e] = c.bounds;
+  L.rectangle([[s, w], [n, e]], {color: cssVar("--primary"), weight: 2, fillOpacity: 0.12}).addTo(map);
+  map.fitBounds([[s, w], [n, e]], {padding: [24, 24]});
+}
+
+// ------------------------------------------------------------------------------------------- boot
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "blue" ? "orange" : "blue";
+  document.documentElement.dataset.theme = next;
+  store.set("gazar-theme", next);
+  route();
+});
+document.addEventListener("pointermove", event => {
+  const target = event.target.closest ? event.target.closest("[data-tip]") : null;
+  if (!target || !target.dataset.tip) { tooltip.hidden = true; return; }
+  tooltip.textContent = target.dataset.tip;
+  tooltip.hidden = false;
+  const x = Math.min(event.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8);
+  const y = Math.min(event.clientY + 14, window.innerHeight - tooltip.offsetHeight - 8);
+  tooltip.style.left = x + "px";
+  tooltip.style.top = y + "px";
+});
+window.addEventListener("hashchange", route);
+route();

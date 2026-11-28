@@ -31,9 +31,19 @@ def ui(key: str, **values) -> str:
 
 
 def index_page() -> bytes:
+    """The early-warning dashboard (served at /dashboard)."""
+    return render("index.html")
+
+
+def tool_page() -> bytes:
+    """The land tool (served at /): citizen and journalist views."""
+    return render("tool.html")
+
+
+def render(template_name: str) -> bytes:
     words = messages()
     # Translations stay plain text in HTML and cannot close the JSON script element.
     packed = json.dumps(words, ensure_ascii=False).replace("<", r"<").replace("&", r"&")
-    template = (WEB / "index.html").read_text(encoding="utf-8")
+    template = (WEB / template_name).read_text(encoding="utf-8")
     return re.sub(r"\{\{([\w.]+)\}\}", lambda m: packed if m[1] == "messages" else html.escape(words[m[1]]),
                   template).encode("utf-8")

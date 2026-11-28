@@ -13,6 +13,10 @@
   },
   "rewrites": [
     {
+      "source": "/dashboard",
+      "destination": "/dashboard.html"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index"
     }
