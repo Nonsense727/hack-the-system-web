@@ -282,3 +282,39 @@ def test_hf_stats_on_bundle_dataset(monkeypatch, client):
         assert client.get(f"/api/hf/stats?path=bundle:risk&{bad}", key)[0] == 400, bad
     assert client.get("/api/hf/stats?path=bundle:nope", key)[0] == 400
     assert client.get("/api/hf/stats?path=bundle:risk")[0] == 401
+
+
+def test_kit_upload_route_guards(monkeypatch, client):
+    import gzip
+    import urllib.error
+    import urllib.request
+
+    from server import hf as HF
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("TEAM_KEY", "secret")
+    calls = []
+    monkeypatch.setattr(HF, "upload", lambda dest, body: calls.append((dest, len(body))) or {"uploaded": dest})
+
+    def post(dest, body, key="secret"):
+        req = urllib.request.Request(client.base + "/api/hf/upload?dest=" + dest, data=body, method="POST",
+                                     headers={"X-Team-Key": key, "Content-Type": "application/gzip"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    body = gzip.compress(b'{"parcel_id": "1"}\n')
+    assert post("incoming/parcel_detail_kit/mac1/responses-kit-mac1-00001.jsonl.gz", body) == 200 and len(calls) == 1
+    assert post("incoming/parcel_detail_kit/mac1/x.jsonl.gz", body, key="wrong") == 401
+    assert len(calls) == 1
+
+
+def test_kit_upload_validation():
+    import pytest
+
+    from server import hf as HF
+    for dest in ("raw_loose/20/x.jsonl.gz", "incoming/parcel_detail_kit/../x.jsonl.gz", "incoming/parcel_detail_kit/a/b.txt"):
+        with pytest.raises(HF.BadPath):
+            HF.upload(dest, b"\x1f\x8b")
+    with pytest.raises(HF.BadPath):
+        HF.upload("incoming/parcel_detail_kit/a/b.jsonl.gz", b"not gzip")
