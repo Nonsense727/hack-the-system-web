@@ -79,6 +79,7 @@ async function networkPage(token, params) {
       h("p", {class: "small muted", text: t("g." + n.kind)}),
       h("pre", {class: "small", style: {whiteSpace: "pre-wrap", fontFamily: "inherit"}, text: networkTip(n)}),
       actions, links.length ? h("p", null, ...links) : null));
+    if (n.kind === "officer") declarationsCard(n).then(card => { if (card && state.focus === n.id) info.append(card); }).catch(() => {});
   }
 
   async function load(query, replace) {
@@ -115,4 +116,32 @@ async function networkPage(token, params) {
       info))) return;
   info.replaceChildren(h("section", {class: "card"}, h("h2", {text: t("n.howTitle")}), h("p", {class: "small", text: t("n.how")})));
   await load(input.value.trim() ? {q: input.value.trim()} : {}, true);
+}
+
+
+// Hand-exported asset declarations (ХОМ) of an officer, by year (/api/tool/declarations).
+const DECL_ROWS = [["income_declarant", "money"], ["income_family", "money"], ["real_estate_units", "count"],
+  ["real_estate_value", "money"], ["land_value", "money"], ["vehicles_value", "money"], ["savings", "money"],
+  ["loans", "money"], ["assets_total", "money"], ["assets_change", "money"], ["income_cumulative", "money"]];
+
+async function declarationsCard(n) {
+  const data = await api(`/api/tool/declarations?${new URLSearchParams({officer: n.label, au2: n.au2 || ""})}`);
+  if (!data.available || !data.years.length) return null;
+  const years = data.years;
+  const fmt = (v, kind) => v == null ? "—" : kind === "count" ? num(v) : num(v / 1e6, 1);
+  const table = h("table", {class: "decl"},
+    h("thead", null, h("tr", null, h("th", {text: ""}), years.map(y => h("th", {text: String(y.year)})))),
+    h("tbody", null, DECL_ROWS.map(([key, kind]) => h("tr", {class: key === "assets_change" ? "strong" : ""},
+      h("th", {text: t("d." + key)}), years.map(y => h("td", {text: fmt(y[key], kind)}))))));
+  const last = years[years.length - 1];
+  const growth = last.assets_change != null && last.income_cumulative != null && last.assets_change > last.income_cumulative;
+  return h("section", {class: "card"},
+    h("h2", {text: t("d.title")}),
+    h("p", {class: "small muted", text: t("d.who", {name: data.hom_name || "", position: last.position || "", org: last.organization || ""})}),
+    h("div", {style: {overflowX: "auto"}}, table),
+    h("p", {class: "small muted", text: t("d.unit")}),
+    growth ? h("p", {class: "note warn", text: t("d.growth", {change: num(last.assets_change / 1e6, 1), income: num(last.income_cumulative / 1e6, 1)})}) : null,
+    last.land_text ? h("p", {class: "small", text: t("d.land", {text: last.land_text})}) : null,
+    last.investments_text ? h("p", {class: "small", text: t("d.investments", {text: last.investments_text})}) : null,
+    h("p", {class: "small muted", text: t("d.note")}));
 }

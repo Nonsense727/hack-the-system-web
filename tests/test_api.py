@@ -361,3 +361,9 @@ def test_tool_network_overview_search_and_node(monkeypatch, client):
     assert client.json("/api/tool/network?node=nope:1")["found"] is False
     assert client.json("/api/tool/network?au2=99999", 400)["error_key"] == "error.place"
     TN._build.cache_clear()
+
+
+def test_declarations_endpoint_without_dataset(client):
+    data = client.json("/api/tool/declarations?officer=Б.Жишээ")
+    assert data["available"] is False and data["years"] == []
+    assert client.json("/api/tool/declarations?officer=<x>", 400)
