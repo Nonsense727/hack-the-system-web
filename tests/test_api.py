@@ -240,16 +240,3 @@ def test_live_host_paces_and_pauses():
     except L.Unavailable:
         assert len(stamps) == 2
 
-
-def test_live_egazar_hides_citizen_owners_only():
-    from server.live import hide_citizens
-    row = '<tr><td class="l">{}:</td><td class="v">{}</td></tr>'
-    citizen = "".join(row.format(k, v) for k, v in [("Иргэн/Хуулийн этгээд", "Б.Жишээ"),
-                                                     ("Хуулийн этгээдийн төрөл", "1: Монгол улсын эрх зүйн чадамжтай иргэн"),
-                                                     ("Регистрийн дугаар", "УБ12****34")])
-    company = "".join(row.format(k, v) for k, v in [("Иргэн/Хуулийн этгээд", "Жишээ ХХК"),
-                                                     ("Хуулийн этгээдийн төрөл", "2: Монгол улсын хуулийн этгээд"),
-                                                     ("Регистрийн дугаар", "1234567")])
-    out = hide_citizens("<table>" + citizen + company + row.format("Нэгж талбарын дугаар", "1330501650") + "</table>")
-    assert "Б.Жишээ" not in out and "УБ12****34" not in out
-    assert "Жишээ ХХК" in out and "1234567" in out and "1330501650" in out

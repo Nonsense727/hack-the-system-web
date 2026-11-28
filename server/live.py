@@ -5,14 +5,14 @@ Rate rule (same as the crawlers): one request per second per source host, one at
 and a pacing clock in this process; a caller that would wait longer than MAX_WAIT gets Busy instead. Answers are
 cached in memory and the routes send Cache-Control s-maxage, so a CDN serves repeated views without reaching the
 source. HTTP 403 / 429 / captcha pauses that source for PAUSE seconds (nothing is sent meanwhile).
-egazar answers are shown as egazar publishes them, except a citizen owner's name and (partly masked) register,
-which are blanked: the team's rule is no citizen names next to risk flags. Companies stay visible.
+egazar answers are shown exactly as egazar publishes them on its public map (team decision 2026-11-28: owner names
+shown as published; egazar itself masks part of the register). This applies to this one-record live view only;
+the data bundle keeps its privacy rules.
 """
 from __future__ import annotations
 
 import base64
 import datetime
-import html as H
 import http.cookiejar
 import json
 import re
@@ -126,39 +126,6 @@ def _decode(text):
         return text
 
 
-PAIR = re.compile(r"(<td[^>]*>\s*([^<]{2,80}?):\s*</td>\s*(?:<input[^>]*>\s*)?<td[^>]*>)(.*?)(</td>)", re.S)
-OWNER_LABELS = {"Иргэн/Хуулийн этгээд", "Хуулийн этгээдийн төрөл", "Регистрийн дугаар", "Оролцогчийн төрөл"}
-HIDDEN = "<em>иргэн — нэр, регистрийг энд харуулахгүй</em>"
-
-
-def hide_citizens(page: str) -> str:
-    """Blank the name and register cells of owners whose type is a citizen (egazar code 1 / '...иргэн')."""
-    owners, current = [], []
-    for m in PAIR.finditer(page):
-        label = m.group(2).strip()
-        if label == "Иргэн/Хуулийн этгээд":
-            if current:
-                owners.append(current)
-            current = [m]
-        elif current and label in OWNER_LABELS:
-            current.append(m)
-        elif current:
-            owners.append(current)
-            current = []
-    if current:
-        owners.append(current)
-    spans = []
-    for owner in owners:
-        kind = next((H.unescape(re.sub(r"<[^>]+>", " ", m.group(3))) for m in owner
-                     if m.group(2).strip() == "Хуулийн этгээдийн төрөл"), "")
-        if re.match(r"\s*1\s*:", kind) or "иргэн" in kind.lower() or not kind.strip():
-            spans += [(m.start(3), m.end(3)) for m in owner
-                      if m.group(2).strip() in ("Иргэн/Хуулийн этгээд", "Регистрийн дугаар")]
-    for start, end in sorted(spans, reverse=True):
-        page = page[:start] + HIDDEN + page[end:]
-    return page
-
-
 def egazar_parcel(parcel_id: str) -> dict:
     key = ("egazar", parcel_id)
     if (hit := _cached(key)) is not None:
@@ -186,7 +153,6 @@ def egazar_parcel(parcel_id: str) -> dict:
     except ValueError as e:
         raise Unavailable("egazar answer was not JSON") from e
     html = _decode(data.get("html"))
-    html = hide_citizens(html) if html else html
     return _store(key, {"source": "egazar", "id": parcel_id, "fetched_at": _now(),
                         "source_url": f"{EGAZAR}/map?parcel_no={parcel_id}",
                         "found": bool(data.get("success") and html), "html": html})
