@@ -26,7 +26,7 @@ def main() -> None:
     (out / "i18n").mkdir()
     shutil.copyfile(LOCALE, out / "i18n/mn.json")
     for path in WEB.iterdir():
-        if path.is_file() and path.suffix in {".js", ".css", ".svg"}:
+        if path.is_file() and (path.suffix in {".js", ".css", ".svg"} or (path.suffix == ".html" and path.name != "index.html")):
             shutil.copyfile(path, out / path.name)
     for name, rel in ALIASES.items():
         shutil.copyfile(WEB / rel, out / name)

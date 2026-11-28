@@ -13,11 +13,12 @@ import mimetypes
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from server import dashboard as B
 from server import data as D
 from server import docs
+from server import hf as HF
 from server import live as L
 from server import query as Q
 from server.i18n import WEB, index_page, messages, ui
@@ -113,6 +114,36 @@ class Handler(BaseHTTPRequestHandler):
                                                                   or "application/octet-stream")
         return self.reply(200, target.read_bytes(), mime, cache="no-cache")
 
+    def api_hf(self, action, path):
+        """Team-only browser for the private HF dataset (server/hf.py); never cached."""
+        private = "no-store, private"
+        try:
+            HF.authorize(self.headers.get("X-Team-Key"))
+            if action == "tree":
+                return self.reply(200, HF.tree(path), cache=private)
+            if action == "preview":
+                return self.reply(200, HF.preview(path), cache=private)
+            if action == "file":
+                data, mime, name = HF.file(path)
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", private)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name))
+                self.end_headers()
+                self.wfile.write(data)
+                return None
+            return self.reply(404, {"error": "unknown hf action"}, cache=private)
+        except HF.NotConfigured:
+            return self.reply(503, {"error": ui("hf.notConfigured"), "error_key": "hf.notConfigured"}, cache=private)
+        except HF.Forbidden:
+            return self.reply(401, {"error": ui("hf.forbidden"), "error_key": "hf.forbidden"}, cache=private)
+        except HF.BadPath as error:
+            return self.reply(400, {"error": ui("hf.badPath"), "detail": str(error)}, cache=private)
+        except HF.TooLarge:
+            return self.reply(413, {"error": ui("hf.tooLarge")}, cache=private)
+
     def api_dashboard(self, route, params):
         one = lambda key, default="": params.get(key, [default])[-1]  # noqa: E731
         if route == "boundaries":
@@ -131,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             if not B.AU2.fullmatch(code):
                 return self.dashboard_error(400, "error.place")
             return self.snapshot(f"auctions-{code}", lambda: _with(B.auctions, code))
+        if route.startswith("hf/"):
+            return self.api_hf(route.removeprefix("hf/"), one("path"))
         if route == "live":
             source, record = one("source"), one("id")
             if source not in ("egazar", "mle") or not re.fullmatch(r"\d{1,12}", record):

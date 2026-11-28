@@ -394,5 +394,18 @@
   "ui.live.noBids": "Үнийн санал алга.",
   "ui.live.col.entity": "Биржийн дугаар",
   "ui.live.col.bid": "Санал (₮)",
-  "ui.live.col.time": "Цаг (UTC)"
+  "ui.live.col.time": "Цаг (UTC)",
+  "ui.hf.title": "Багийн HF өгөгдөл",
+  "ui.hf.note": "Hugging Face дээрх private dataset (түүхий crawl, Parquet, боловсруулсан өгөгдөл). Зарим файлд хувийн мэдээлэл бий — зөвхөн багийн дотор ашиглана.",
+  "ui.hf.keyLabel": "Багийн нууц үг",
+  "ui.hf.keyButton": "Нэвтрэх",
+  "ui.hf.notConfigured": "Сервер дээр HF_TOKEN болон TEAM_KEY тохируулаагүй байна (Vercel → Settings → Environment Variables).",
+  "ui.hf.forbidden": "Багийн нууц үг буруу байна.",
+  "ui.hf.badPath": "Ийм зам олдсонгүй эсвэл зөвшөөрөгдөөгүй.",
+  "ui.hf.tooLarge": "Файл хэт том тул энд татах боломжгүй (4 MB хүртэл). Урьдчилан харах товчийг ашиглана уу.",
+  "ui.hf.up": "↑ Дээш",
+  "ui.hf.preview": "Урьдчилан харах",
+  "ui.hf.download": "Татах",
+  "ui.hf.rows": "{total} мөр, эхний {shown}-г харуулж байна",
+  "ui.hf.loading": "Ачаалж байна…"
 }

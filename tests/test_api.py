@@ -240,3 +240,27 @@ def test_live_host_paces_and_pauses():
     except L.Unavailable:
         assert len(stamps) == 2
 
+
+
+def test_hf_browser_needs_server_config_and_team_key(monkeypatch, client):
+    from server import hf as HF
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("TEAM_KEY", raising=False)
+    assert client.json("/api/hf/tree?path=", 503)["error_key"] == "hf.notConfigured"
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("TEAM_KEY", "secret")
+    assert client.json("/api/hf/tree?path=", 401)["error_key"] == "hf.forbidden"
+    monkeypatch.setattr(HF, "tree", lambda path: {"repo": "r", "path": path, "items": []})
+    status, headers, body = client.get("/api/hf/tree?path=raw_loose", {"X-Team-Key": "secret"})
+    assert status == 200 and json.loads(body)["path"] == "raw_loose" and "no-store" in headers["Cache-Control"]
+    assert client.get("/api/hf/tree?path=x", {"X-Team-Key": "wrong"})[0] == 401
+
+
+def test_hf_paths_are_cleaned():
+    import pytest
+
+    from server import hf as HF
+    assert HF.clean("/raw_loose/20/") == "raw_loose/20"
+    for bad in ("../secret", "raw/../../etc", "a\x00b"):
+        with pytest.raises(HF.BadPath):
+            HF.clean(bad)

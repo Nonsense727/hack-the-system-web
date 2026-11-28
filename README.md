@@ -164,6 +164,12 @@ Another host for the API: the `Dockerfile` runs the server on `$PORT` (Render, R
 `/api/:path*` rewrite in `vercel.json` at that host. (`make deploy-api` targets a Hugging Face Docker Space, which now
 needs an HF PRO subscription.)
 
+**Team HF browser** (`/hf.html`, routes `/api/hf/tree|preview|file`): teammates browse the *private* Hugging Face
+dataset (raw crawls, Parquet, pipeline outputs) without an HF account. It needs two environment variables on the
+server (Vercel → Settings → Environment Variables, then Redeploy): `HF_TOKEN` (read access to the dataset; stays on the
+server) and `TEAM_KEY` (a team password teammates type once). Answers are never cached; files over 4 MB can only be
+previewed.
+
 **The deployed API serves the whole bundle to anyone who has the URL** (team decision 2026-11-28: public).
 
 ## Access
