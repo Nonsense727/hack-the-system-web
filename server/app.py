@@ -19,6 +19,7 @@ from server import dashboard as B
 from server import data as D
 from server import docs
 from server import hf as HF
+from server import hom_review as HR
 from server import live as L
 from server import query as Q
 from server import tool as T
@@ -75,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Write routes: saved points of the land tool (server/watch.py) and a crawl kit's result shard (server/hf.py)."""
         url = urlsplit(self.path)
+        if url.path == "/api/hf/hom/entry":
+            return self.hom_entry()
         if url.path.startswith("/api/tool/watch/"):
             return self.tool_watch(url.path.removeprefix("/api/tool/watch/"))
         if url.path != "/api/hf/upload":
@@ -101,6 +104,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001
             print(f"upload error: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             return self.reply(502, {"error": "upload to Hugging Face failed; the kit keeps the file and retries"}, cache=private)
+
+    def hom_entry(self):
+        """Save one hand-recorded asset-declaration entry (server/hom_review.py)."""
+        private = "no-store, private"
+        try:
+            HF.authorize(self.headers.get("X-Team-Key"))
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 20_000:
+                return self.reply(413, {"error": "entry too large"}, cache=private)
+            raw = json.loads(self.rfile.read(length) or b"{}")
+            allowed = {(o["au2"], o["officer"]) for o in _with(HR.review_list, HR.PILOT, 10_000)["officers"]}
+            return self.reply(200, HR.save(HR.clean_entry(raw, allowed), HF.REPO), cache=private)
+        except HF.NotConfigured:
+            return self.reply(503, {"error": ui("hf.notConfigured"), "error_key": "hf.notConfigured"}, cache=private)
+        except HF.Forbidden:
+            return self.reply(401, {"error": ui("hf.forbidden"), "error_key": "hf.forbidden"}, cache=private)
+        except (HR.BadEntry, ValueError) as error:
+            return self.reply(400, {"error": str(error)}, cache=private)
+        except Exception as error:  # noqa: BLE001
+            print(f"hom entry error: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            return self.reply(502, {"error": "saving to Hugging Face failed; try again"}, cache=private)
 
     def tool_watch(self, action):
         """Saved points: list | save | seen | delete. JSON body {phone, pin, ...}; answers never echo the phone."""
@@ -202,6 +226,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, HF.tree(path), cache=private)
             if action == "preview":
                 return self.reply(200, HF.preview(path), cache=private)
+            if action == "hom/list":
+                return self.reply(200, _with(HR.review_list), cache=private)
+            if action == "hom/entries":
+                return self.reply(200, {"entries": HR.entries(HF.REPO)}, cache=private)
             if action == "stats":
                 payload = HF.stats(path, params or {})
                 if (params or {}).get("format", [""])[-1] == "csv":

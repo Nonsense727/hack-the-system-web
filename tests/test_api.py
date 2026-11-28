@@ -318,3 +318,27 @@ def test_kit_upload_validation():
             HF.upload(dest, b"\x1f\x8b")
     with pytest.raises(HF.BadPath):
         HF.upload("incoming/parcel_detail_kit/a/b.jsonl.gz", b"not gzip")
+
+
+def test_hom_review_list_and_entry_rules(monkeypatch, client):
+    import pytest
+
+    from server import data as D
+    from server import hom_review as HR
+    with D.connect() as db:
+        data = HR.review_list(db, ("01101", "04101"))
+    assert data["officers"] and data["officers"][0]["officer"] == "Б.Жишээ"
+    allowed = {(o["au2"], o["officer"]) for o in data["officers"]}
+    ok = HR.clean_entry({"officer": "Б.Жишээ", "au2": "01101", "year": "2024", "same_person": "yes", "land_parcels": "3",
+                         "notes": "2023 онд 2 газар нэмэгдсэн"}, allowed)
+    assert ok["land_parcels"] == 3 and ok["year"] == 2024 and ok["hom_id"] is None
+    for bad in ({"officer": "Х.Хэн нэгэн", "au2": "01101", "year": "2024", "same_person": "yes"},
+                {"officer": "Б.Жишээ", "au2": "01101", "same_person": "yes"},
+                {"officer": "Б.Жишээ", "au2": "01101", "year": "2024", "same_person": "yes", "notes": "эхнэр Д.Сарантуяа"},
+                {"officer": "Б.Жишээ", "au2": "01101", "year": "2024", "same_person": "yes", "notes": "регистр УБ12345678"},
+                {"officer": "Б.Жишээ", "au2": "01101", "year": "2024", "same_person": "maybe"},
+                {"officer": "Б.Жишээ", "au2": "01101", "year": "2024", "same_person": "yes", "vehicles": "-1"}):
+        with pytest.raises(HR.BadEntry):
+            HR.clean_entry(bad, allowed)
+    monkeypatch.delenv("TEAM_KEY", raising=False)
+    assert client.get("/api/hf/hom/list")[0] == 503

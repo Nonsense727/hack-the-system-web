@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ХОМ гар шалгалт</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    body { background: var(--ground); }
+    .hom-wrap { max-width: 1000px; margin: 0 auto; padding: 18px 16px 48px; }
+    .hom-card { background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 14px 16px; margin-top: 12px; overflow-wrap: anywhere; }
+    .hom-steps li { margin: 4px 0; }
+    .hom-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+    .hom-head h3 { margin: 0; font-size: 17px; }
+    .hom-chip { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--edge); margin-right: 6px; }
+    .hom-chip.hot { background: #8c392d; border-color: #8c392d; color: #fff; font-weight: 650; }
+    .hom-cand { font-size: 13.5px; color: var(--muted); margin: 3px 0; }
+    .hom-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; margin-top: 10px; }
+    .hom-form label { font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+    .hom-form input, .hom-form select, .hom-form textarea { padding: 6px 8px; border: 1px solid var(--edge); border-radius: 6px; font-size: 14px; }
+    .hom-form .wide { grid-column: 1 / -1; }
+    .hom-msg { font-weight: 650; margin-top: 8px; }
+    .hom-msg.err { color: #8c392d; } .hom-msg.ok { color: var(--teal); }
+    .hom-table { overflow-x: auto; } .hom-table table { font-size: 13px; }
+    .hom-table th, .hom-table td { position: static; padding: 5px 7px; white-space: nowrap; }
+    .hom-table th:first-child, .hom-table td:first-child { width: auto; color: var(--ink); }
+    .hom-table tbody tr { cursor: default; }
+    input[type=password] { padding: 7px 9px; border: 1px solid var(--edge); border-radius: 6px; font-size: 15px; }
+  </style>
+  <script defer src="/hom.js"></script>
+</head>
+<body>
+  <main class="hom-wrap">
+    <h1 id="hom-title">ХОМ</h1>
+    <section class="hom-card"><ol class="hom-steps" id="hom-steps"></ol></section>
+    <section id="hom-login" class="hom-card" hidden>
+      <label><span id="hom-key-label"></span><br><input type="password" id="hom-key" autocomplete="current-password"></label>
+      <button type="button" class="text-button" id="hom-key-button"></button>
+      <p id="hom-login-error" class="hom-msg err"></p>
+    </section>
+    <section id="hom-list"></section>
+    <section class="hom-card" id="hom-saved-box" hidden><h3 id="hom-saved-title"></h3><div class="hom-table" id="hom-saved"></div></section>
+  </main>
+</body>
+</html>
