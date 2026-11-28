@@ -1,0 +1,5 @@
+tests
+data/fixture
+docs/screenshots
+Dockerfile
+.dockerignore
