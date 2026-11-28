@@ -412,27 +412,48 @@ function caseRow(r) {
       " ", r.officer_overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null,
       r.grant_kind ? [" ", h("span", {class: "badge plain", text: t(r.grant_kind === "new_grant" ? "cases.newGrant" : "cases.privatise")})] : null));
 }
+const CASE_GROUPS = ["realloc", "refused", "before_app", "fast_track", "stuck", "plan_conflict", "noncompetitive"];
+function groupRow(gid, r) {
+  const href = r.lat != null ? `#/point/${r.lat},${r.lon}` : "#/parcel/" + r.parcel_id;
+  const text = t("g7row." + gid, {parcel: r.parcel_id, decision: dateText(r.decision_date), app: dateText(r.app_registered),
+    type: r.app_type || "", days: num(r.days_decision_after_app), status: r.app_status || "", waiting: num(r.waiting_days)});
+  return h("li", null, h("span", null, h("a", {href, style: {fontWeight: 500}}, text),
+    r.officer ? h("span", {class: "muted", text: " · " + t("cases.officerLabel", {name: r.officer})}) : null,
+    " ", r.officer_overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null));
+}
 async function casesCard(au2) {
   const data = await api("/api/tool/cases?au2=" + au2);
-  const rows = [...data.reallocations].sort((a, b) => (b.officer_overlap - a.officer_overlap) ||
+  const realloc = [...data.reallocations].sort((a, b) => (b.officer_overlap - a.officer_overlap) ||
     ((a.grant_kind === "new_grant" ? 0 : 1) - (b.grant_kind === "new_grant" ? 0 : 1)) || String(b.y_from).localeCompare(String(a.y_from)));
+  const groups = {realloc, refused: data.refusals, ...(data.groups || {})};
+  const median = (data.groups?.fast_track?.[0] || {}).median_days;
+  let current = CASE_GROUPS.find(g => (groups[g] || []).length) || "realloc";
+  const why = h("p", {class: "small muted"});
   const list = h("ul", {class: "list"});
-  const show = n => list.replaceChildren(...rows.slice(0, n).map(caseRow));
-  show(8);
-  const more = rows.length > 8 ? h("button", {class: "btn text", type: "button", onclick: e => { show(rows.length); e.target.remove(); }},
-    t("cases.showAll", {n: num(rows.length)})) : null;
-  const officers = data.officers.filter(o => o.overlap || o.total >= 3).slice(0, 6);
+  const more = h("div");
+  const chips = h("div", {class: "chips", role: "tablist"});
+  const render = () => {
+    chips.replaceChildren(...CASE_GROUPS.map(g => h("button", {type: "button", role: "tab", class: "chip",
+      "aria-selected": String(g === current), style: g === current ? {background: "var(--secondary-container)", color: "var(--on-secondary-container)"} : null,
+      onclick: () => { current = g; render(); }}, t("g7." + g), h("span", {class: "num", text: num((groups[g] || []).length)}))));
+    why.textContent = t("g7why." + current, {median: num(median)});
+    const rows = groups[current] || [];
+    const item = r => current === "realloc" || current === "refused" ? caseRow(r) : groupRow(current, r);
+    const show = n => list.replaceChildren(...rows.slice(0, n).map(item));
+    show(10);
+    more.replaceChildren(rows.length > 10 ? h("button", {class: "btn text", type: "button", onclick: e => { show(rows.length); e.target.remove(); }},
+      t("cases.showAll", {n: num(rows.length)})) : rows.length ? "" : h("p", {class: "small muted", text: t("cases.none")}));
+  };
+  render();
+  const officers = data.officers.filter(o => o.overlap).slice(0, 8);
   return h("section", {class: "card stack", style: {marginTop: "16px", gap: "12px"}},
     h("h2", {text: t("cases.title")}), h("p", {class: "small muted", text: t("cases.text")}),
+    chips, why, list, more,
     officers.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.officers")}),
       h("ul", {class: "list"}, officers.map(o => h("li", null,
-        h("span", null, h("a", {href: `#/officer/${au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name), " ",
-          o.overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null),
-        h("span", {class: "small muted", text: t("cases.officerLine", {grants: num(o.new_grant), privatise: num(o.privatise), refusals: num(o.refusals)})}))))) : null,
-    rows.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.reallocTitle")}), list, more)
-      : h("p", {class: "small muted", text: t("cases.none")}),
-    data.refusals.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.refusals")}),
-      h("ul", {class: "list"}, data.refusals.map(caseRow))) : null,
+        h("span", null, h("a", {href: `#/officer/${au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name),
+          h("span", {class: "muted", text: " · " + o.groups.map(g => t("g7." + g)).join(", ")})),
+        h("span", {class: "small muted num", text: t("cases.officerGroups", {n: o.groups.length, total: num(o.total)})}))))) : null,
     criteriaBlock());
 }
 
@@ -526,9 +547,12 @@ async function pointPage(token, text) {
     try {
       const cs = await api("/api/tool/cases?au2=" + p.au2);
       const ids = new Set([...p.inside, ...p.near.filter(r => r.distance_m <= 30)].map(r => r.parcel_id));
-      const hits = [...cs.reallocations.filter(r => ids.has(r.x_id) || ids.has(r.y_id)), ...cs.refusals.filter(r => ids.has(r.parcel_id))];
+      const hits = [...cs.reallocations.filter(r => ids.has(r.x_id) || ids.has(r.y_id)).map(caseRow),
+        ...cs.refusals.filter(r => ids.has(r.parcel_id)).map(caseRow),
+        ...Object.entries(cs.groups || {}).flatMap(([g, rows]) => rows.filter(r => ids.has(r.parcel_id))
+          .map(r => h("li", null, h("span", {class: "badge plain", text: t("g7." + g)}), " ", groupRow(g, r).firstChild)))];
       if (hits.length) why = h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
-        h("h2", {text: t("cases.why")}), h("ul", {class: "list"}, hits.map(caseRow)), criteriaBlock());
+        h("h2", {text: t("cases.why")}), h("ul", {class: "list"}, hits), criteriaBlock());
     } catch { /* the explanation is optional */ }
   }
   const save = card(t("save.title"), h("p", {class: "small muted", style: {marginBottom: "16px"}, text: t("save.text")}), saveForm);

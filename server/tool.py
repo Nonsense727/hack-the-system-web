@@ -683,7 +683,13 @@ def _build_cases(db, au2: str) -> dict:
                                                           "LEFT JOIN cadastre_parcels c USING (parcel_id)" if have["cadastre"]
                                                           else "LEFT JOIN (SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE lat, NULL::DOUBLE lon, NULL::VARCHAR landuse_desc, NULL::DOUBLE area_m2) c USING (parcel_id)"),
                            [au2])
+    out["groups"] = _fairness_groups(db, au2, have)
     officers: dict[str, dict] = {}
+    for gid, rows in out["groups"].items():
+        for row in rows:
+            if row.get("officer"):
+                o = officers.setdefault(row["officer"], {"name": row["officer"], "new_grant": 0, "privatise": 0, "refusals": 0})
+                o[gid] = o.get(gid, 0) + 1
     for row in out["reallocations"]:
         if row["officer"]:
             o = officers.setdefault(row["officer"], {"name": row["officer"], "new_grant": 0, "privatise": 0, "refusals": 0})
@@ -692,12 +698,60 @@ def _build_cases(db, au2: str) -> dict:
         if row["officer"]:
             officers.setdefault(row["officer"], {"name": row["officer"], "new_grant": 0, "privatise": 0, "refusals": 0})["refusals"] += 1
     for o in officers.values():
-        o["total"] = o["new_grant"] + o["privatise"] + o["refusals"]
-        o["overlap"] = o["refusals"] > 0 and (o["new_grant"] + o["privatise"]) > 0
-    out["officers"] = sorted(officers.values(), key=lambda o: (-o["overlap"], -o["new_grant"], -o["total"], o["name"]))
+        o["groups"] = sorted(k for k in FAIRNESS_GROUPS if o.get(k)) + (["realloc"] if o["new_grant"] + o["privatise"] else []) \
+            + (["refused"] if o["refusals"] else [])
+        o["total"] = o["new_grant"] + o["privatise"] + o["refusals"] + sum(o.get(k, 0) for k in FAIRNESS_GROUPS)
+        o["overlap"] = len(o["groups"]) >= 3           # the same officer in three or more patterns
+    out["officers"] = sorted(officers.values(), key=lambda o: (-len(o["groups"]), -o["total"], o["name"]))
     by_officer = {o["name"]: o for o in out["officers"]}
-    for row in out["reallocations"] + out["refusals"]:
+    for row in out["reallocations"] + out["refusals"] + [r for rows in out["groups"].values() for r in rows]:
         o = by_officer.get(row.get("officer"))
         row["officer_cases"] = o["total"] if o else 0
         row["officer_overlap"] = bool(o and o["overlap"])
     return out
+
+
+
+# Other events that may have been unfair to a citizen, all from egazar detail of crawled parcels (citizen-sized plots):
+FAIRNESS_GROUPS = ("before_app", "fast_track", "stuck", "plan_conflict", "noncompetitive")
+NEW_OR_FREE = r"(Шинээр газар эзэмших|нэг удаа үнэгүй|Давуу эрхээр)"
+STUCK_STATUS = r"(Өргөдөл хүлээн авч бүртгэсэн|Захирамж/Тушаалын төсөлд явуулах)"
+FAST_DAYS, STUCK_DAYS = 3, 90          # Land Ownership Law 20.6: an ownership application is decided within 3 months
+
+
+def _fairness_groups(db, au2: str, have: dict) -> dict:
+    limit = CITIZEN_MAX_M2.get(au2, 700)
+    today = (D.manifest().get("generated_at") or "")[:10] or "2026-11-28"
+    loc = ("LEFT JOIN cadastre_parcels c USING (parcel_id)" if have["cadastre"] else
+           "LEFT JOIN (SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE lat, NULL::DOUBLE lon) c USING (parcel_id)")
+    base = f"""
+        SELECT d.parcel_id, c.lat, c.lon, d.app_type, d.app_status, d.app_registered, d.app_status_date, d.decision_date,
+               d.decision_no, d.officer, d.days_decision_after_app, coalesce(d.area_m2, 0) area_m2, d.landuse_desc,
+               (SELECT list(DISTINCT f.signal_id) FROM flags f WHERE f.parcel_id = d.parcel_id) signals
+        FROM parcel_details d {loc}
+        WHERE d.au2 = $au2 AND coalesce(d.area_m2, 0) <= $limit"""
+    args = {"au2": au2, "limit": limit}
+    median_days = db.execute(f"""SELECT median(days_decision_after_app) FROM parcel_details WHERE au2 = $au2 AND grant_app
+                                 AND days_decision_after_app >= 0 AND regexp_matches(app_type, '{NEW_OR_FREE}')""",
+                             {"au2": au2}).fetchone()[0]
+    groups = {
+        "before_app": _rows(db, base + " AND d.decided_before_app ORDER BY d.decision_date DESC", args),
+        "fast_track": _rows(db, base + f""" AND d.grant_app AND d.days_decision_after_app BETWEEN 0 AND {FAST_DAYS}
+                                 AND regexp_matches(d.app_type, '{NEW_OR_FREE}') ORDER BY d.decision_date DESC""", args),
+        "stuck": _rows(db, base + f""" AND regexp_matches(d.app_status, '{STUCK_STATUS}')
+                            AND date_diff('day', CAST(d.app_registered AS DATE), DATE '{today}') > {STUCK_DAYS}
+                            ORDER BY d.app_registered""", args),
+        "plan_conflict": _rows(db, base + f""" AND regexp_matches(d.app_type, '{NEW_OR_FREE}')
+                                    AND d.parcel_id IN (SELECT parcel_id FROM flags WHERE au2 = $au2
+                                        AND signal_id IN ('S10a_plan_conflict', 'S3_protected_zone'))
+                                    ORDER BY d.decision_date DESC""", args),
+        "noncompetitive": _rows(db, base + """ AND d.parcel_id IN (SELECT parcel_id FROM flags WHERE au2 = $au2
+                                     AND signal_id = 'S16_noncompetitive') ORDER BY d.decision_date DESC""", args),
+    }
+    for row in groups["stuck"]:
+        row["waiting_days"] = (db.execute("SELECT date_diff('day', CAST(? AS DATE), CAST(? AS DATE))",
+                                          [row["app_registered"], today]).fetchone()[0] if row["app_registered"] else None)
+    for rows in groups.values():
+        for row in rows:
+            row["median_days"] = median_days
+    return groups
