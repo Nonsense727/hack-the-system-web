@@ -612,6 +612,8 @@ NEW_GRANT = r"(Шинээр газар эзэмших|Дуудлага худа�
 PRIVATISE = r"(нэг удаа үнэгүй|Худалдах, худалдан авах)"
 CASE_PLACE_LAT, CASE_PLACE_LON = 0.0001, 0.00015      # about 10 m: the same spot
 CASE_GAP_DAYS = (-30, 730)
+# Land Ownership Law 7.1: a citizen's family plot is up to 0.07 ha in the capital, 0.5 ha in a soum centre or village.
+CITIZEN_MAX_M2 = {"01110": 700, "04322": 5000}
 
 
 @lru_cache(maxsize=4)
@@ -629,34 +631,49 @@ def _build_cases(db, au2: str) -> dict:
     out = {"au2": au2, "datasets": have, "criteria": {"same_place_m": 10, "gap_days": list(CASE_GAP_DAYS)},
            "reallocations": [], "refusals": [], "officers": []}
     if have["cadastre"]:
+        limit = CITIZEN_MAX_M2.get(au2, 700)
+        out["criteria"]["max_area_m2"] = limit
         out["reallocations"] = _rows(db, f"""
             WITH y AS (
                 SELECT c.parcel_id, c.valid_from, c.landuse_desc, c.area_m2, c.lat, c.lon, c.old_parcel_id,
                        d.app_type, d.app_registered, d.decision_date, d.decision_no, d.officer, d.app_status,
                        CASE WHEN regexp_matches(d.app_type, '{NEW_GRANT}') THEN 'new_grant' ELSE 'privatise' END grant_kind
                 FROM cadastre_parcels c JOIN parcel_details d USING (parcel_id)
-                WHERE c.au2 = $au2 AND NOT c.bulk_day AND c.lat IS NOT NULL
+                WHERE c.au2 = $au2 AND NOT c.bulk_day AND c.lat IS NOT NULL AND coalesce(c.area_m2, 0) <= $limit
+                  AND d.app_status NOT ILIKE '%боломжгүй%' AND d.app_status NOT ILIKE '%татгалз%'
                   AND (regexp_matches(d.app_type, '{NEW_GRANT}') OR regexp_matches(d.app_type, '{PRIVATISE}'))),
+            -- A's side: a parcel that ended, or a parcel whose application egazar shows as refused
             x AS (
-                SELECT parcel_id, valid_from, valid_till, landuse_desc, area_m2, lat, lon FROM cadastre_parcels
-                WHERE au2 = $au2 AND NOT is_current AND valid_till IS NOT NULL AND lat IS NOT NULL),
+                SELECT c.parcel_id, c.valid_from, c.valid_till, c.landuse_desc, c.area_m2, c.lat, c.lon,
+                       d.app_registered, d.app_type x_type, d.app_status x_status, d.officer x_officer,
+                       CASE WHEN d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%' THEN 'refused' ELSE 'ended' END x_kind
+                FROM cadastre_parcels c LEFT JOIN parcel_details d USING (parcel_id)
+                WHERE c.au2 = $au2 AND c.lat IS NOT NULL AND coalesce(c.area_m2, 0) <= $limit
+                  AND ((NOT c.is_current AND c.valid_till IS NOT NULL)
+                       OR d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%')),
             pairs AS (
-                SELECT x.parcel_id x_id, x.valid_from x_from, x.valid_till x_till, x.landuse_desc x_use, x.area_m2 x_area,
+                SELECT x.parcel_id x_id, x.x_kind, x.valid_from x_from, x.valid_till x_till, x.landuse_desc x_use,
+                       x.area_m2 x_area, x.app_registered x_app, x.x_type, x.x_status, x.x_officer,
                        y.parcel_id y_id, y.valid_from y_from, y.landuse_desc y_use, y.area_m2 y_area, y.lat, y.lon,
                        y.app_type y_type, y.app_registered y_app, y.decision_date y_decision, y.decision_no y_decision_no,
                        y.officer, y.app_status y_status, y.grant_kind,
-                       date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE)) gap_days
-                FROM x JOIN y ON y.parcel_id <> x.parcel_id AND y.valid_from >= x.valid_from
-                     AND coalesce(y.old_parcel_id, '') <> x.parcel_id
+                       CASE WHEN x.x_kind = 'ended' THEN date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE)) END gap_days,
+                       -- A's date: the application date when crawled, else the cadastre start date (an approximation)
+                       coalesce(x.app_registered, x.valid_from) a_date, x.app_registered IS NULL a_date_approx,
+                       coalesce(y.app_registered, y.valid_from) b_date, y.app_registered IS NULL b_date_approx
+                FROM x JOIN y ON y.parcel_id <> x.parcel_id AND coalesce(y.old_parcel_id, '') <> x.parcel_id
                      AND y.lat BETWEEN x.lat - {CASE_PLACE_LAT} AND x.lat + {CASE_PLACE_LAT}
                      AND y.lon BETWEEN x.lon - {CASE_PLACE_LON} AND x.lon + {CASE_PLACE_LON}
-                WHERE date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE))
-                      BETWEEN {CASE_GAP_DAYS[0]} AND {CASE_GAP_DAYS[1]}),
+                WHERE (x.x_kind = 'ended' AND y.valid_from >= x.valid_from
+                       AND date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE))
+                           BETWEEN {CASE_GAP_DAYS[0]} AND {CASE_GAP_DAYS[1]})
+                   OR (x.x_kind = 'refused' AND y.valid_from > coalesce(x.app_registered, x.valid_from))),
             sig AS (SELECT parcel_id, list(DISTINCT signal_id) signals FROM flags
                     WHERE au2 = $au2 AND parcel_id IS NOT NULL GROUP BY parcel_id)
-            SELECT p.*, list_distinct(flatten([coalesce(sx.signals, []), coalesce(sy.signals, [])])) signals
+            SELECT p.*, date_diff('day', CAST(p.a_date AS DATE), CAST(p.b_date AS DATE)) b_after_a_days,
+                   list_distinct(flatten([coalesce(sx.signals, []), coalesce(sy.signals, [])])) signals
             FROM pairs p LEFT JOIN sig sx ON sx.parcel_id = p.x_id LEFT JOIN sig sy ON sy.parcel_id = p.y_id
-            ORDER BY p.grant_kind, p.y_from DESC, p.x_id""", {"au2": au2})
+            ORDER BY p.x_kind DESC, p.grant_kind, p.y_from DESC, p.x_id""", {"au2": au2, "limit": limit})
     out["refusals"] = _rows(db, """
         SELECT d.parcel_id, d.app_type, d.app_status, d.app_status_date, d.app_registered, d.officer,
                c.lat, c.lon, c.landuse_desc, c.area_m2
