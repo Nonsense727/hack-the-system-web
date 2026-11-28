@@ -21,7 +21,8 @@ from server import docs
 from server import hf as HF
 from server import live as L
 from server import query as Q
-from server.i18n import WEB, index_page, messages, ui
+from server import tool as T
+from server.i18n import WEB, index_page, messages, tool_page, ui
 
 # Root URLs used by web/index.html for vendored libraries.
 ALIASES = {"/cosmos-3.6.1.min.js": "vendor/cosmos-3.6.1/cosmos.min.js", "/leaflet.js": "vendor/leaflet/leaflet.js",
@@ -103,12 +104,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def static(self, path):
         if path == "/":
+            return self.reply(200, tool_page(), "text/html; charset=utf-8")
+        if path in ("/dashboard", "/dashboard/"):
             return self.reply(200, index_page(), "text/html; charset=utf-8")
         if path == "/i18n/mn.json":
             return self.reply(200, messages())
         rel = ALIASES.get(path, unquote(path).lstrip("/"))
         target = (WEB / rel).resolve()
-        if WEB.resolve() not in target.parents or not target.is_file() or target.name == "index.html":
+        if WEB.resolve() not in target.parents or not target.is_file() or target.name in ("index.html", "tool.html"):
             return self.reply(404, {"error": "not found"})
         mime = "text/javascript" if target.suffix == ".js" else (mimetypes.guess_type(target.name)[0]
                                                                   or "application/octet-stream")
@@ -171,6 +174,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.snapshot(f"auctions-{code}", lambda: _with(B.auctions, code))
         if route.startswith("hf/"):
             return self.api_hf(route.removeprefix("hf/"), one("path"), params)
+        if route.startswith("tool/"):
+            return self.api_tool(route.removeprefix("tool/"), params)
         if route == "live":
             source, record = one("source"), one("id")
             if source not in ("egazar", "mle") or not re.fullmatch(r"\d{1,12}", record):
@@ -211,6 +216,40 @@ class Handler(BaseHTTPRequestHandler):
                     return self.dashboard_error(400, "error.cell")
                 return self.reply(200, B.cell_flags(db, period, code, cell, int(offset)))
             return self.reply(200, B.flags(db, period, code, int(offset), signal_id))
+
+    def api_tool(self, action, params):
+        """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
+        one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph"):
+            return self.dashboard_error(404, "error.page")
+        if action == "areas":
+            return self.snapshot("tool-areas", lambda: _with(T.areas))
+        if action == "parcel":
+            pid = one("id")
+            if not T.PARCEL.fullmatch(pid):
+                return self.dashboard_error(400, "error.parcel")
+            return self.snapshot(f"tool-parcel-{pid}", lambda: _with(T.parcel, pid))
+        code = one("au2")
+        if code not in T.PILOT:
+            return self.dashboard_error(400, "error.place")
+        if action == "officer":
+            name = one("name")
+            if not T.OFFICER.fullmatch(name):
+                return self.dashboard_error(400, "error.officer")
+            return self.snapshot(f"tool-officer-{code}-{quote(name)}", lambda: _with(T.officer, code, name))
+        since = one("since", "2016")
+        if not T.SINCE.fullmatch(since):
+            return self.dashboard_error(400, "error.since")
+        if action == "index":
+            return self.snapshot(f"tool-index-{code}-{since}", lambda: _with(T.index, code, int(since)))
+        cell = one("cell")
+        if not T.CELL.fullmatch(cell):
+            return self.dashboard_error(400, "error.cell")
+        if action == "unit":
+            return self.snapshot(f"tool-unit-{code}-{cell}-{since}", lambda: _with(T.unit, code, cell, int(since)))
+        if action == "graph":
+            return self.snapshot(f"tool-graph-{code}-{cell}-{since}", lambda: _with(T.graph, code, cell, int(since)))
+        return self.dashboard_error(404, "error.page")
 
     def api_v1(self, path, params):
         parts = path.split("/")[3:]          # "", "api", "v1", ...

@@ -22,6 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from server import egazar_fields
+
 UA = "hackathon-research"
 INTERVAL, MAX_WAIT, PAUSE, TTL, TIMEOUT = 1.05, 8.0, 900, 3600, 20
 EGAZAR = "https://egazar.gov.mn"
@@ -153,9 +155,13 @@ def egazar_parcel(parcel_id: str) -> dict:
     except ValueError as e:
         raise Unavailable("egazar answer was not JSON") from e
     html = _decode(data.get("html"))
+    try:
+        fields = egazar_fields.parse(html)
+    except Exception:  # noqa: BLE001 — a page that does not parse still shows as published
+        fields = {}
     return _store(key, {"source": "egazar", "id": parcel_id, "fetched_at": _now(),
                         "source_url": f"{EGAZAR}/map?parcel_no={parcel_id}",
-                        "found": bool(data.get("success") and html), "html": html})
+                        "found": bool(data.get("success") and html), "html": html, "fields": fields})
 
 
 # ---------------------------------------------------------------------------------------------- MLE
