@@ -148,6 +148,20 @@ On every push CI merges `main` into your branch (locally), runs the tests and th
 **if green opens a pull request and merges it automatically** — no approval needed. If it is red, read the
 Actions log, fix, push again. Keep pushing to the same branch as long as you like; each green push merges.
 
+## Deploy (shared environment for other developers)
+
+| Part | Where | How it updates |
+|---|---|---|
+| API + data (`server/`, `data/v1`) | any container host via `Dockerfile`; default a Hugging Face Space (`make deploy-api`) | run `git pull && make deploy-api` after new data arrives |
+| Dashboard (`web/`) | Vercel, static: `scripts/build_static.py` → `dist/` | every push to `main` (Vercel GitHub integration) |
+
+Vercel forwards `/api/*` to the API host (`vercel.json` → `rewrites`), so the page keeps calling `/api/...` on its
+own origin: no CORS, no frontend config. To use another API host (Render, Railway, Fly.io: all run the
+`Dockerfile`, which listens on `$PORT`), change that one URL in `vercel.json`.
+
+**The deployed API serves the whole bundle to anyone who has the URL.** Keep the host private or behind
+access control unless the team has decided the bundle may be public.
+
 ## Access
 
 * **GitHub:** write access to this repo (and read access to the backend for data requests). That's all.

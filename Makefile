@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 PORT ?= 8765
 
-.PHONY: start setup pull dev demo fixture test check
+.PHONY: start setup pull dev demo fixture test check static deploy-api
 
 start:            ## one command after cloning: install (first time) and run on the real data
 	@test -x $(PY) || $(MAKE) setup
@@ -29,3 +29,9 @@ test:             ## run the test suite (synthetic data)
 check: test       ## what CI runs
 	$(PY) -m compileall -q server scripts tests
 	@command -v node >/dev/null && for f in web/*.js; do node --check $$f || exit 1; done || echo "node not found: skipped JS syntax check"
+
+static:           ## build the dashboard as static files in dist/ (what Vercel serves; /api/* is forwarded, see vercel.json)
+	python3 scripts/build_static.py
+
+deploy-api:       ## push server + data/v1 of this checkout to the Hugging Face Space (needs a write HF_TOKEN; git pull first)
+	$(PY) scripts/deploy_hf_space.py

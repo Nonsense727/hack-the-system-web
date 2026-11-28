@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import html
 import json
+import pathlib
 import re
 from functools import lru_cache
 
-from server.data import ROOT
+ROOT = pathlib.Path(__file__).resolve().parents[1]       # no server.data import: the static build needs no DuckDB
 
 WEB = ROOT / "web"
 LOCALE = WEB / "i18n/mn.json"
