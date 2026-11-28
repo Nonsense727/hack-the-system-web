@@ -171,9 +171,7 @@ function homePage(token) {
     h("div", {class: "home-cards"},
       tile("#/citizen", ICON.person, t("nav.citizen"), t("home.citizen.text")),
       tile("#/journalist", ICON.news, t("nav.journalist"), t("home.journalist.text"))),
-    h("p", {class: "small muted", text: t("home.areas")}),
-    h("div", {style: {height: "16px"}}),
-    AREAS.areas.map(a => featuredCard(a.au2)));
+    h("p", {class: "small muted", text: t("home.areas")}));
 }
 
 // ------------------------------------------------------------------------------------------- citizen
@@ -449,12 +447,47 @@ function featuredList(items, au2) {
       row.officer ? h("span", {class: "muted", text: " · " + t("cases.officerLabel", {name: row.officer})}) : null),
     h("span", {class: "small muted num", text: `${Number(row.lat).toFixed(6)}, ${Number(row.lon).toFixed(6)}`}))));
 }
+function placesToCheck(data) {
+  // One row per parcel: every kind that touches it, newest grant side for re-grants.
+  const byParcel = new Map();
+  const add = (pid, lat, lon, officer, kind) => {
+    if (!pid || lat == null) return;
+    const row = byParcel.get(pid) || {parcel_id: pid, lat, lon, officers: new Set(), kinds: new Set()};
+    row.kinds.add(kind);
+    if (officer) row.officers.add(officer);
+    byParcel.set(pid, row);
+  };
+  data.reallocations.forEach(r => add(r.y_id, r.lat, r.lon, r.officer, "realloc"));
+  data.refusals.forEach(r => add(r.parcel_id, r.lat, r.lon, r.officer, "refused"));
+  Object.entries(data.groups || {}).forEach(([g, rows]) => rows.forEach(r => add(r.parcel_id, r.lat, r.lon, r.officer, g)));
+  return [...byParcel.values()].sort((a, b) => (b.kinds.size - a.kinds.size) || a.parcel_id.localeCompare(b.parcel_id));
+}
 function featuredCard(au2, withTitle = true) {
   const box = h("section", {class: "card stack", style: {gap: "8px", marginBottom: "16px"}},
     withTitle ? h("h2", {text: t("featured.title") + " · " + (areaInfo(au2).name || "")}) : null,
     h("p", {class: "small muted", text: t("featured.text")}), h("p", {class: "small muted", text: t("featured.loading")}));
   api("/api/tool/cases?au2=" + au2).then(data => {
-    box.lastChild.replaceWith(featuredList(featuredCases(data), au2));
+    const rows = placesToCheck(data);
+    const body = h("tbody");
+    const show = n => body.replaceChildren(...rows.slice(0, n).map(r => {
+      const href = `#/point/${r.lat},${r.lon}`;
+      return h("tr", {style: {cursor: "pointer"}, onclick: () => { location.hash = href; }},
+        h("td", null, h("a", {href, class: "num", onclick: e => e.stopPropagation()}, r.parcel_id)),
+        h("td", {class: "num small muted", text: `${Number(r.lat).toFixed(6)}, ${Number(r.lon).toFixed(6)}`}),
+        h("td", null, h("span", {class: "chips", style: {gap: "4px"}}, CASE_GROUPS.filter(k => r.kinds.has(k)).map(k =>
+          h("span", {class: "badge plain", "data-tip": t("g7why." + k, {median: num((data.groups?.fast_track?.[0] || {}).median_days)}), text: t("g7." + k)})))),
+        h("td", {class: "num", style: {fontWeight: 500}, text: num(r.kinds.size)}),
+        h("td", {class: "small", text: [...r.officers].join(", ")}));
+    }));
+    show(10);
+    const more = rows.length > 10 ? h("button", {class: "btn text", type: "button", onclick: e => { show(rows.length); e.target.remove(); }},
+      t("featured.more", {n: num(rows.length - 10)})) : null;
+    box.lastChild.replaceWith(h("div", {class: "table-wrap"}, h("table", null,
+      h("thead", null, h("tr", null, h("th", {text: t("featured.colParcel")}), h("th", {text: t("featured.colPoint")}),
+        h("th", {text: t("featured.colReasons")}), h("th", {class: "num", text: t("featured.colCount")}), h("th", {text: t("featured.colOfficer")}))),
+      body)));
+    if (more) box.append(more);
+    box.append(h("p", {class: "small muted", text: t("featured.note")}));
   }).catch(() => box.lastChild.remove());
   return box;
 }
