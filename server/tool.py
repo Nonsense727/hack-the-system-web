@@ -205,12 +205,32 @@ def parcel(db, pid: str) -> dict:
         detail["company"] = company_name(det.get("entity_name")) if det.get("owner_is_entity") else None
     officer = officer_brief(db, det["officer"], au2, have) if det and det.get("officer") else None
     history = parcel_history(db, pid, cad) if cad else None
+    related_events = []
+    if history:
+        for group in ("before", "after", "same_place"):
+            for row in history[group]:
+                rd = _row(db, "SELECT app_type, app_status, app_registered, app_status_date, decision_date, decision_no, officer, "
+                              "owner_is_entity, entity_name, right_type FROM parcel_details WHERE parcel_id = ?", [row["parcel_id"]])
+                if rd:
+                    rd["status_class"] = status_class(rd.get("app_status"))
+                    rd["company"] = company_name(rd.get("entity_name")) if rd.get("owner_is_entity") else None
+                    rd.pop("entity_name", None)
+                    row["detail"] = rd
+                for e in parcel_events(row if row.get("valid_from") else None, rd, []):
+                    related_events.append(dict(e, parcel_id=row["parcel_id"], relation=group))
+    violations = []
+    if au2 in PILOT:
+        for v in cases(db, au2)["violations"]:
+            violations += [_violation_brief(v, r) for r in v["rows"]
+                           if pid in (r.get("parcel_id"), r.get("related"), r.get("x_id"), r.get("y_id"))]
     first_day = (cad or {}).get("valid_from") or (det or {}).get("valid_from")
     return {"found": True, "parcel_id": pid, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
             "pilot": au2 in PILOT, "datasets": have, "lon": lon, "lat": lat, "geometry": geometry,
             "cadastre": cad, "detail": detail, "signals": signals, "officer": officer, "history": history,
             "election": election_before(first_day) if not (cad or {}).get("bulk_day") else None,
-            "events": parcel_events(cad, det, signals)}
+            "events": sorted([dict(e, parcel_id=pid, relation="self") for e in parcel_events(cad, det, signals)] + related_events,
+                             key=lambda e: (e["date"], e["kind"])),
+            "violations": violations}
 
 
 def parcel_history(db, pid: str, cad: dict) -> dict:
@@ -306,8 +326,12 @@ def officer(db, au2: str, name: str) -> dict:
     current = db.execute("SELECT count(*) FILTER (WHERE is_current) FROM cadastre_parcels WHERE au2 = ?",
                          [au2]).fetchone()[0] if have["cadastre"] else None
     companies = parse_json((prof or {}).get("companies"), [])
+    violations = []
+    if au2 in PILOT:
+        for v in cases(db, au2)["violations"]:
+            violations += [dict(_violation_brief(v, r)) for r in v["rows"] if r.get("officer") == name]
     return {"found": True, "name": name, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
-            "datasets": have, "profile": {k: (prof or {}).get(k) for k in (*OFFICER_METRICS, "busiest_day", "busiest_year",
+            "violations": violations, "datasets": have, "profile": {k: (prof or {}).get(k) for k in (*OFFICER_METRICS, "busiest_day", "busiest_year",
                                                                            "first_decision", "last_decision")},
             "peer_median": peer_median, "peers": len(peers),
             "companies": [c for c in companies if isinstance(c, dict) and company_name(c.get("name"))],
@@ -684,6 +708,7 @@ def _build_cases(db, au2: str) -> dict:
                                                           else "LEFT JOIN (SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE lat, NULL::DOUBLE lon, NULL::VARCHAR landuse_desc, NULL::DOUBLE area_m2) c USING (parcel_id)"),
                            [au2])
     out["groups"] = _fairness_groups(db, au2, have)
+    out["violations"] = _violations(db, au2, out, have)
     officers: dict[str, dict] = {}
     for gid, rows in out["groups"].items():
         for row in rows:
@@ -708,6 +733,7 @@ def _build_cases(db, au2: str) -> dict:
         o = by_officer.get(row.get("officer"))
         row["officer_cases"] = o["total"] if o else 0
         row["officer_overlap"] = bool(o and o["overlap"])
+    out.pop("groups", None)          # the same rows are in violations
     return out
 
 
@@ -755,3 +781,95 @@ def _fairness_groups(db, au2: str, have: dict) -> dict:
         for row in rows:
             row["median_days"] = median_days
     return groups
+
+
+# ------------------------------------------------------------------------------------------------ violations 1–12
+# The citizen view numbers every pattern "Зөрчил 1–12": each row is a place to check, never a finding.
+VIOLATIONS = ("fast_track", "before_app", "stuck", "realloc", "plan_conflict", "noncompetitive", "oversize",
+              "same_day", "refused", "registration_delay", "bulk_day", "pre_election")
+REGISTRATION_DELAY_DAYS, BULK_DAY, MAX_VIOLATION_ROWS = 180, 50, 300
+
+
+def _violations(db, au2: str, cases: dict, have: dict) -> list[dict]:
+    limit = CITIZEN_MAX_M2.get(au2, 700)
+    today = (D.manifest().get("generated_at") or "")[:10] or "2026-11-28"
+    loc = ("LEFT JOIN cadastre_parcels c USING (parcel_id)" if have["cadastre"] else
+           "LEFT JOIN (SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE lat, NULL::DOUBLE lon) c USING (parcel_id)")
+    cols = f"""d.parcel_id, c.lat, c.lon, d.app_type, d.app_status, d.app_registered, d.app_status_date, d.decision_date,
+               d.decision_no, d.officer, d.days_decision_after_app, coalesce(d.area_m2, 0) area_m2
+        FROM parcel_details d {loc} WHERE d.au2 = $au2"""
+    small = " AND coalesce(d.area_m2, 0) <= $limit"
+    args = {"au2": au2, "limit": limit}
+    g = cases["groups"]
+    rows = {k: g.get(k, []) for k in ("fast_track", "before_app", "stuck", "plan_conflict", "noncompetitive")}
+    rows["realloc"] = [dict(r, parcel_id=r["y_id"], related=r["x_id"]) for r in cases["reallocations"]]
+    rows["refused"] = cases["refusals"]
+    rows["oversize"] = [dict(r, limit=limit) for r in _rows(db, "SELECT " + cols +
+                        " AND d.app_type ILIKE '%нэг удаа үнэгүй%' AND d.area_m2 > $limit * 1.05 ORDER BY d.area_m2 DESC", args)]
+    flags_sql = ("CASE WHEN d.days_decision_after_app BETWEEN 0 AND 7 THEN 1 ELSE 0 END fast, "
+                 "CASE WHEN d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%' OR d.decision_date IS NULL "
+                 "THEN 1 ELSE 0 END slow FROM")
+    same = _rows(db, f"""
+        WITH t AS (SELECT {cols.replace('FROM', ', ' + flags_sql, 1)} {small} AND d.app_type ILIKE '%Шинээр газар эзэмших%')
+        SELECT t.*, sum(fast) OVER w day_fast, sum(slow) OVER w day_slow, count(*) OVER w day_n
+        FROM t WINDOW w AS (PARTITION BY app_registered) QUALIFY day_fast > 0 AND day_slow > 0
+        ORDER BY app_registered DESC, parcel_id""", args)
+    rows["same_day"] = same
+    rows["registration_delay"] = _rows(db, f"""
+        SELECT {cols} {small} AND d.app_status ILIKE '%Нотариат бүртгэх%' AND d.decision_date IS NOT NULL
+          AND d.grant_app AND regexp_matches(d.app_type, '{NEW_OR_FREE}')
+          AND date_diff('day', CAST(d.decision_date AS DATE), DATE '{today}') > {REGISTRATION_DELAY_DAYS}
+        ORDER BY d.decision_date""", args)
+    for r in rows["registration_delay"]:
+        r["waiting_days"] = db.execute("SELECT date_diff('day', CAST(? AS DATE), DATE '" + today + "')",
+                                       [r["decision_date"]]).fetchone()[0]
+    rows["bulk_day"] = _rows(db, f"""
+        WITH t AS (SELECT {cols} {small} AND d.decision_date IS NOT NULL AND d.officer IS NOT NULL
+                   AND d.grant_app AND regexp_matches(d.app_type, '{NEW_OR_FREE}'))
+        SELECT t.*, count(*) OVER (PARTITION BY officer, decision_date) day_n FROM t
+        QUALIFY day_n >= {BULK_DAY} ORDER BY day_n DESC, decision_date DESC, parcel_id""", args)
+    pre = []
+    for r in _rows(db, "SELECT " + cols + small + f" AND d.grant_app AND regexp_matches(d.app_type, '{NEW_OR_FREE}')", args):
+        hit = election_before(r.get("decision_date"))
+        if hit:
+            pre.append(dict(r, election=hit))
+    rows["pre_election"] = sorted(pre, key=lambda r: r["decision_date"], reverse=True)
+    out = []
+    for number, key in enumerate(VIOLATIONS, 1):
+        items = [r for r in rows[key] if r.get("parcel_id")]
+        officers: dict[str, int] = {}
+        for r in items:
+            if r.get("officer"):
+                officers[r["officer"]] = officers.get(r["officer"], 0) + 1
+        out.append({"n": number, "key": key, "count": len({r["parcel_id"] for r in items}),
+                    "officers": [{"name": k, "count": v} for k, v in sorted(officers.items(), key=lambda kv: -kv[1])],
+                    "rows": items[:MAX_VIOLATION_ROWS]})
+    return out
+
+
+
+def _violation_brief(v: dict, r: dict) -> dict:
+    """One violation row in the shape every page uses: number, key, parcel, place, the dates that matter, officer."""
+    keep = ("parcel_id", "related", "lat", "lon", "officer", "app_type", "app_status", "app_registered", "app_status_date",
+            "decision_date", "decision_no", "days_decision_after_app", "waiting_days", "area_m2", "limit", "day_n",
+            "day_fast", "day_slow", "election", "x_id", "x_till", "x_kind", "y_id", "y_from", "y_type", "y_app",
+            "y_decision", "gap_days", "a_date", "b_date", "a_date_approx", "b_date_approx", "median_days")
+    return {"n": v["n"], "key": v["key"], **{k: r.get(k) for k in keep if r.get(k) is not None}}
+
+
+
+def events_after(point_answer: dict, applied_on: str | None) -> list[dict]:
+    """Registrations, applications and decisions at a saved point on or after the citizen's own application date."""
+    if not applied_on:
+        return []
+    out = []
+    rows = point_answer["inside"] + [r for r in point_answer["near"] if r.get("distance_m", 999) <= 30]
+    for r in rows:
+        det = r.get("detail") or {}
+        for kind, day in (("registered", r.get("valid_from")), ("ended", r.get("valid_till")),
+                          ("application", det.get("app_registered")), ("decision", det.get("decision_date"))):
+            if day and day >= applied_on:
+                out.append({"date": day, "kind": kind, "parcel_id": r["parcel_id"], "app_type": det.get("app_type"),
+                            "officer": det.get("officer") if kind == "decision" else None,
+                            "status_class": det.get("status_class")})
+    return sorted(out, key=lambda e: (e["date"], e["kind"]))
