@@ -269,3 +269,8 @@ details.card[open] > summary::after { content: "▴"; }
 .decl th, .decl td { padding: 4px 6px; border-bottom: 1px solid var(--outline-variant, #ddd); text-align: right; white-space: nowrap; }
 .decl th:first-child { text-align: left; font-weight: 500; }
 .decl tr.strong td, .decl tr.strong th { font-weight: 600; }
+.graph3d { position: relative; height: 600px; width: 100%; border-radius: 12px; overflow: hidden; background: #0e1216; }
+.fg-tip { background: rgba(14,18,22,.92); color: #fff; padding: 6px 9px; border-radius: 6px; font: 12.5px/1.45 Roboto, system-ui, sans-serif; max-width: 320px; white-space: normal; }
+.fg-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.fg-label { position: absolute; left: 0; top: 0; margin: 10px 0 0 8px; font: 500 11.5px/1 Roboto, system-ui, sans-serif; color: #e8eef3; text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; }
+.fg-label.big { font-size: 14px; font-weight: 600; color: #fff; }

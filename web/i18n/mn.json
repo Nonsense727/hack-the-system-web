@@ -827,5 +827,7 @@
   "tool.featured.colCount": "Тоо",
   "tool.featured.colOfficer": "Мэргэжилтэн",
   "tool.featured.more": "Дахиад {n} газар",
-  "tool.featured.note": "Шалтгаан бүр нь шалгах үндэслэл. Зөрчил гэсэн дүгнэлт биш."
+  "tool.featured.note": "Шалтгаан бүр нь шалгах үндэслэл. Зөрчил гэсэн дүгнэлт биш.",
+  "tool.n.toggle": "3D / 2D",
+  "tool.n.no3d": "3D харагдац ачаалагдсангүй (WebGL эсвэл интернет) — 2D-ээр харуулж байна."
 }

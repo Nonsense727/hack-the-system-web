@@ -220,7 +220,10 @@ def network(db, au2: str | None = None, q: str = "", node: str = "", depth: int 
         return [n["id"] for n in sorted(pool, key=lambda n: -_degree(net, n["id"]))[:k]]
     ids = places + top("officer", 14) + top("company", 14) + top("official", 10) + top("auction", 10) + top("bidder", 12) \
         + top("signal", 8) + top("licence", 6) + top("project", 6)
-    return {"found": True, "mode": "overview", **_subgraph(net, ids, limit), **meta}
+    sub = _subgraph(net, ids, limit)
+    linked = {e["source"] for e in sub["edges"]} | {e["target"] for e in sub["edges"]}
+    sub["nodes"] = [n for n in sub["nodes"] if n["id"] in linked or n["kind"] == "place"]   # no floating dots
+    return {"found": True, "mode": "overview", **sub, **meta}
 
 
 DECL_COLUMNS = ("year", "position", "organization", "income_declarant", "income_family", "income_asset_sales",
