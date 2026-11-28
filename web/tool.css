@@ -123,7 +123,7 @@ main { flex: 1; width: min(1200px, 100%); margin: 0 auto; padding: 24px 16px 32p
 .home-card .go { margin-top: auto; color: var(--primary); font-weight: 500; }
 
 /* ---------------------------------------------------------------- controls */
-.segmented { display: inline-flex; border: 1px solid var(--outline); border-radius: 20px; overflow: hidden; height: 40px; }
+.segmented { align-self: flex-start; display: inline-flex; border: 1px solid var(--outline); border-radius: 20px; overflow: hidden; height: 40px; }
 .segmented button { border: 0; background: transparent; padding: 0 16px; cursor: pointer; font-size: var(--fs-s); font-weight: 500;
   display: inline-flex; align-items: center; gap: 8px; }
 .segmented button + button { border-left: 1px solid var(--outline); }

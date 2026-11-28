@@ -296,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_tool(self, action, params):
         """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
         one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
-        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point"):
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases"):
             return self.dashboard_error(404, "error.page")
         if action == "point":
             try:
@@ -314,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
         code = one("au2")
         if code not in T.PILOT:
             return self.dashboard_error(400, "error.place")
+        if action == "cases":
+            return self.snapshot(f"tool-cases-{code}", lambda: _with(T.cases, code))
         if action == "officer":
             name = one("name")
             if not T.OFFICER.fullmatch(name):
