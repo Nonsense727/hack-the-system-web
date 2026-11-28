@@ -367,3 +367,19 @@ def test_declarations_endpoint_without_dataset(client):
     data = client.json("/api/tool/declarations?officer=Б.Жишээ")
     assert data["available"] is False and data["years"] == []
     assert client.json("/api/tool/declarations?officer=<x>", 400)
+
+
+def test_linked_tables_endpoints(monkeypatch, client):
+    from server import tool_network as TN
+    monkeypatch.setattr(TN, "PILOT", ("01101", "04101"))
+    monkeypatch.setattr(TN, "PLACE", {"01101": "Жишээ дүүрэг А", "04101": "Жишээ сум"})
+    TN._build.cache_clear()
+    start = client.json("/api/tool/entities")
+    assert start["schema"]["nodes"]["place"] == 2 and all({"a", "b", "kind", "count"} <= set(l) for l in start["schema"]["links"])
+    assert start["start"]["bidder"]
+    bidder = client.json("/api/tool/entity?id=bidder:500")
+    assert bidder["found"] and "auction" in bidder["groups"] and "bidder" in bidder["groups"]
+    assert client.json("/api/tool/entities?q=500")["rows"]
+    assert client.json("/api/tool/entity?id=nope:1")["found"] is False
+    assert client.json("/api/tool/entity?id=", 400)
+    TN._build.cache_clear()

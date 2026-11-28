@@ -240,3 +240,67 @@ def declarations(db, officer: str, au2: str | None = None) -> dict:
     rows = _rows(db, sql + " ORDER BY year", [officer] + ([au2] if au2 else []))
     clean = [{k: clean_number(v) if isinstance(v, float) else v for k, v in r.items()} for r in rows]
     return {"available": True, "officer": officer, "hom_name": clean[0]["hom_name"] if clean else None, "years": clean}
+
+
+GROUP_ORDER = ("place", "officer", "company", "official", "signal", "auction", "bidder", "project", "licence", "parcel")
+
+
+def _row(net: Network, nid: str, edge: dict | None = None) -> dict:
+    n = net.nodes[nid]
+    row = {**n, "degree": _degree(net, nid)}
+    if edge:
+        row["edge"] = {k: edge[k] for k in ("kind", "basis", "source_dataset", "weight")}
+    if n["kind"] == "parcel":
+        row["signals"] = [net.nodes[o]["label"] for o in net.adj.get(nid, {}) if net.nodes[o]["kind"] == "signal"]
+        row["officers"] = [net.nodes[o]["label"] for o in net.adj.get(nid, {}) if net.nodes[o]["kind"] == "officer"]
+    return row
+
+
+def entity(db, nid: str, cap: int = 150) -> dict:
+    """One entity and everything linked to it, grouped by kind (linked-table view)."""
+    net = _build(D.etag("network"))
+    if nid not in net.nodes:
+        return {"found": False, "id": nid}
+    groups: dict[str, list] = defaultdict(list)
+    for other, e in net.adj.get(nid, {}).items():
+        groups[net.nodes[other]["kind"]].append(_row(net, other, e))
+    out = {}
+    for kind in GROUP_ORDER:
+        rows = groups.get(kind)
+        if not rows:
+            continue
+        rows.sort(key=lambda r: (-(r.get("edge") or {}).get("weight", 1), -len(r.get("signals") or []), -r["degree"]))
+        out[kind] = {"total": len(rows), "rows": rows[:cap]}
+    return {"found": True, "node": _row(net, nid), "groups": out}
+
+
+def entities(db, q: str = "", limit: int = 40) -> dict:
+    """Search hits, or starting points (most connected per kind) when there is no query."""
+    net = _build(D.etag("network"))
+    if q:
+        needle = q.strip().lower()
+        hits = [n for n in net.nodes.values() if needle in str(n["label"]).lower() or needle == n["id"].split(":")[-1]]
+        hits.sort(key=lambda n: (n["kind"] == "parcel", -_degree(net, n["id"])))
+        return {"query": q, "rows": [_row(net, n["id"]) for n in hits[:limit]], "total": len(hits)}
+    def top(kind, k, key=None):
+        pool = [n for n in net.nodes.values() if n["kind"] == kind]
+        pool.sort(key=key or (lambda n: -_degree(net, n["id"])))
+        return [_row(net, n["id"]) for n in pool[:k]]
+    flagged = lambda n: (-len(n.get("flags") or []), -_degree(net, n["id"]))  # noqa: E731
+    companions = lambda n: (-sum(1 for o in net.adj.get(n["id"], {}).values() if o["kind"] == "companion"), -_degree(net, n["id"]))  # noqa: E731
+    counts, links, seen = defaultdict(int), defaultdict(lambda: {"count": 0}), set()
+    for n in net.nodes.values():
+        counts[n["kind"]] += 1
+    for a, nbrs in net.adj.items():
+        for b, e in nbrs.items():
+            if id(e) in seen:
+                continue
+            seen.add(id(e))
+            ka, kb = sorted((net.nodes[a]["kind"], net.nodes[b]["kind"]))
+            key = (ka, kb, e["kind"], e["basis"])
+            links[key]["count"] += 1
+    schema = {"nodes": dict(counts), "links": [{"a": a, "b": b, "kind": k, "basis": basis, "count": v["count"]}
+                                               for (a, b, k, basis), v in links.items()]}
+    return {"schema": schema, "start": {"officer": top("officer", 12, lambda n: (-(n.get("parcels") or 0),)),
+                      "company": top("company", 12), "auction": top("auction", 10, flagged),
+                      "bidder": top("bidder", 10, companions), "signal": top("signal", 10)}}
