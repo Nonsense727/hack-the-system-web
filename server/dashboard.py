@@ -302,7 +302,7 @@ def auctions(db, code) -> dict:
     flagged_where = "au2 = ? AND (single_participant OR ghost_bidders OR cover_bidder)"
     total = db.execute(f"SELECT count(*) FROM auctions WHERE {flagged_where}", [code]).fetchone()[0]
     flagged = _records(db.execute(f"""
-        SELECT code, year, start_date, land_type, landuse_code, area_m2, start_price, final_bid, uplift, participants,
+        SELECT auction_id, code, year, start_date, land_type, landuse_code, area_m2, start_price, final_bid, uplift, participants,
                n_bidders, winner_entity, companion_entity, single_participant, ghost_bidders, cover_bidder
         FROM auctions WHERE {flagged_where}
         ORDER BY cover_bidder DESC, ghost_bidders DESC, start_date DESC LIMIT ?""", [code, AUCTION_LIST]))

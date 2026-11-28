@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from server import dashboard as B
 from server import data as D
 from server import docs
+from server import live as L
 from server import query as Q
 from server.i18n import WEB, index_page, messages, ui
 
@@ -130,6 +131,16 @@ class Handler(BaseHTTPRequestHandler):
             if not B.AU2.fullmatch(code):
                 return self.dashboard_error(400, "error.place")
             return self.snapshot(f"auctions-{code}", lambda: _with(B.auctions, code))
+        if route == "live":
+            source, record = one("source"), one("id")
+            if source not in ("egazar", "mle") or not re.fullmatch(r"\d{1,12}", record):
+                return self.dashboard_error(400, "error.live")
+            try:
+                return self.reply(200, L.lookup(source, record), cache="public, max-age=300, s-maxage=3600")
+            except L.Busy:
+                return self.dashboard_error(429, "error.busy")
+            except L.Unavailable as error:
+                return self.reply(503, {"error": ui("error.source"), "error_key": "error.source", "detail": str(error)})
         if route not in DASHBOARD:
             return self.dashboard_error(404, "error.page")
         period, code = one("period"), one("au2")

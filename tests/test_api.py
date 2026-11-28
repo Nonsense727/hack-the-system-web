@@ -194,3 +194,62 @@ def test_officers_panel_highlights_unusual_values(client):
     assert low["in_licence_share"] == 0.0 and low["risky_company_parcels"] == 0.0     # zeros are never "high"
     assert client.json("/api/officers?au2=abc", 400)["error_key"] == "error.place"
     assert client.json("/api/officers?au2=04101")["officers"][0]["officer"].startswith("Х.Бусад")
+
+
+def test_live_lookup_route(monkeypatch, client):
+    from server import live as L
+    assert client.json("/api/live?source=x&id=1", 400)["error_key"] == "error.live"
+    assert client.json("/api/live?source=egazar&id=12a", 400)["error_key"] == "error.live"
+    monkeypatch.setattr(L, "lookup", lambda s, i: {"source": s, "id": i, "found": True, "html": "<p>x</p>",
+                                                   "source_url": "https://egazar.gov.mn/map?parcel_no=" + i,
+                                                   "fetched_at": "2026-11-28T00:00:00+00:00"})
+    status, headers, _ = client.get("/api/live?source=egazar&id=123")
+    assert status == 200 and "s-maxage" in headers["Cache-Control"]
+
+    def busy(s, i):
+        raise L.Busy()
+    monkeypatch.setattr(L, "lookup", busy)
+    assert client.json("/api/live?source=mle&id=5", 429)["error_key"] == "error.busy"
+
+    def down(s, i):
+        raise L.Unavailable("refused")
+    monkeypatch.setattr(L, "lookup", down)
+    assert client.json("/api/live?source=mle&id=5", 503)["error_key"] == "error.source"
+
+
+def test_live_host_paces_and_pauses():
+    import time
+
+    from server import live as L
+    host, stamps = L.Host(), []
+
+    def ok():
+        stamps.append(time.monotonic())
+        return 200, b"{}"
+    host.call(ok)
+    host.call(ok)
+    assert stamps[1] - stamps[0] >= L.INTERVAL - 0.01
+    try:
+        host.call(lambda: (429, b"slow down"))
+        raise AssertionError("429 must pause the host")
+    except L.Unavailable:
+        pass
+    try:
+        host.call(ok)
+        raise AssertionError("a paused host must not be called")
+    except L.Unavailable:
+        assert len(stamps) == 2
+
+
+def test_live_egazar_hides_citizen_owners_only():
+    from server.live import hide_citizens
+    row = '<tr><td class="l">{}:</td><td class="v">{}</td></tr>'
+    citizen = "".join(row.format(k, v) for k, v in [("Иргэн/Хуулийн этгээд", "Б.Жишээ"),
+                                                     ("Хуулийн этгээдийн төрөл", "1: Монгол улсын эрх зүйн чадамжтай иргэн"),
+                                                     ("Регистрийн дугаар", "УБ12****34")])
+    company = "".join(row.format(k, v) for k, v in [("Иргэн/Хуулийн этгээд", "Жишээ ХХК"),
+                                                     ("Хуулийн этгээдийн төрөл", "2: Монгол улсын хуулийн этгээд"),
+                                                     ("Регистрийн дугаар", "1234567")])
+    out = hide_citizens("<table>" + citizen + company + row.format("Нэгж талбарын дугаар", "1330501650") + "</table>")
+    assert "Б.Жишээ" not in out and "УБ12****34" not in out
+    assert "Жишээ ХХК" in out and "1234567" in out and "1330501650" in out

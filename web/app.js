@@ -434,6 +434,7 @@ function flagPopup(properties) {
     : (properties.parcel_id ? t("flags.parcel", {id: properties.parcel_id}) : t("flags.point"));
   panel.append(element("strong", label), element("p", signalName(properties.signal_id)), element("p", dateLabel(properties.period)));
   if (properties.description) panel.append(element("p", properties.description));
+  if (properties.parcel_id && typeof parcelSourceActions === "function") panel.append(parcelSourceActions(properties.parcel_id));
   return panel;
 }
 function drawFlag(feature) {

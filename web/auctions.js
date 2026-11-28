@@ -55,6 +55,7 @@ function auctionRow(a) {
   for (const key of AUCTION_FLAGS) if (a[key]) chips.append(element("span", t("auctions.flag." + key), "officer-chip high"));
   card.append(chips);
   if (a.cover_bidder) card.append(element("p", t("auctions.coverPair", {winner: a.winner_entity, companion: a.companion_entity})));
+  if (a.auction_id && typeof auctionSourceActions === "function") card.append(auctionSourceActions(a.auction_id, a.code));
   return card;
 }
 
