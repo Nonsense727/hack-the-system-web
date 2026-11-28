@@ -1141,6 +1141,157 @@
      "description": "How the candidate was matched"
     }
    ]
+  },
+  "hom_declarations": {
+   "file": "hom_declarations.parquet",
+   "description": "Asset declarations (ХОМ) of the pilot areas' responsible officers, exported by hand from the official site (each is behind reCAPTCHA; a person opened it). One row per declarant × year; money in ₮. Declarants are public officials; family members appear only as the site's income aggregate.",
+   "columns": [
+    {
+     "name": "officer_key",
+     "type": "VARCHAR",
+     "description": "Officer form of the name (first letter of the father's name + given name), as on decisions"
+    },
+    {
+     "name": "hom_name",
+     "type": "VARCHAR",
+     "description": "Declarant's name as published (public official)"
+    },
+    {
+     "name": "organization",
+     "type": "VARCHAR",
+     "description": "Organisation"
+    },
+    {
+     "name": "position",
+     "type": "VARCHAR",
+     "description": "Position"
+    },
+    {
+     "name": "appointed",
+     "type": "VARCHAR",
+     "description": "Appointment / election date as published"
+    },
+    {
+     "name": "year",
+     "type": "BIGINT",
+     "description": "Reported year"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places of the matched pilot officer (null if no match)"
+    },
+    {
+     "name": "parcels",
+     "type": "DOUBLE",
+     "description": "Decisions of the matched officer"
+    },
+    {
+     "name": "income_declarant",
+     "type": "DOUBLE",
+     "description": "Declarant's income (₮)"
+    },
+    {
+     "name": "income_family",
+     "type": "DOUBLE",
+     "description": "Family members' income, aggregate (₮)"
+    },
+    {
+     "name": "income_asset_sales",
+     "type": "DOUBLE",
+     "description": "Income from selling assets (₮)"
+    },
+    {
+     "name": "real_estate_units",
+     "type": "DOUBLE",
+     "description": "Number of buildings / flats"
+    },
+    {
+     "name": "real_estate_value",
+     "type": "DOUBLE",
+     "description": "Value of buildings / flats (₮)"
+    },
+    {
+     "name": "land_value",
+     "type": "DOUBLE",
+     "description": "Value of land (₮)"
+    },
+    {
+     "name": "land_text",
+     "type": "VARCHAR",
+     "description": "Land: type, size, count (as published, scrubbed)"
+    },
+    {
+     "name": "vehicles_value",
+     "type": "DOUBLE",
+     "description": "Value of vehicles (₮)"
+    },
+    {
+     "name": "vehicles_text",
+     "type": "VARCHAR",
+     "description": "Vehicles: type, make, count (as published)"
+    },
+    {
+     "name": "equipment_value",
+     "type": "DOUBLE",
+     "description": "Equipment (₮)"
+    },
+    {
+     "name": "livestock_value",
+     "type": "DOUBLE",
+     "description": "Livestock (₮)"
+    },
+    {
+     "name": "valuables_value",
+     "type": "DOUBLE",
+     "description": "Valuables (₮)"
+    },
+    {
+     "name": "virtual_value",
+     "type": "DOUBLE",
+     "description": "Virtual assets (₮)"
+    },
+    {
+     "name": "savings",
+     "type": "DOUBLE",
+     "description": "Deposits, accounts and cash (₮)"
+    },
+    {
+     "name": "receivables",
+     "type": "DOUBLE",
+     "description": "Receivables (₮)"
+    },
+    {
+     "name": "loans",
+     "type": "DOUBLE",
+     "description": "Loans outstanding (₮)"
+    },
+    {
+     "name": "gifts_value",
+     "type": "DOUBLE",
+     "description": "Gifts, donations, inheritance (₮)"
+    },
+    {
+     "name": "investments_text",
+     "type": "VARCHAR",
+     "description": "Investments: legal entity name, form"
+    },
+    {
+     "name": "assets_total",
+     "type": "DOUBLE",
+     "description": "Sum of declared assets (₮, loans not subtracted)"
+    },
+    {
+     "name": "assets_change",
+     "type": "DOUBLE",
+     "description": "assets_total minus the declarant's first reported year (₮)"
+    },
+    {
+     "name": "income_cumulative",
+     "type": "DOUBLE",
+     "description": "Declarant + family income summed from the first reported year (₮)"
+    }
+   ]
   }
  },
  "files": {
