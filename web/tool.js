@@ -138,7 +138,7 @@ async function route() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
   const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen", hom: "citizen",
-    journalist: "journalist", unit: "journalist", network: "journalist", findings: "journalist", risk: "journalist",
+    journalist: "journalist", unit: "journalist", network: "journalist", findings: "journalist", risk: "journalist", signals: "journalist",
     soum: "journalist"}[parts[0]];
   markNav(section);
   clearMaps();
@@ -159,6 +159,7 @@ async function route() {
     if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
     if (parts[0] === "network") return await networkPage(token, params);
     if (parts[0] === "findings") return await findingsPage(token);
+    if (parts[0] === "signals") return await signalsPage(token);
     if (parts[0] === "risk") return await riskPage(token, params);
     if (parts[0] === "soum" && parts[1]) return await soumPage(token, parts[1], params);
     return homePage(token);

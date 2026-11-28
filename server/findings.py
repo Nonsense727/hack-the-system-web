@@ -48,6 +48,13 @@ def findings(db) -> dict:
     for r in out["officers"]:
         offs = parse_json(r.pop("evidence"), {}).get("officers") or []
         r["officers"] = [{"name": o.get("name"), "n": o.get("n"), "dims": list((o.get("dims") or {}).keys())} for o in offs[:3]]
+    out["signal_catalog"] = _rows(db, """
+        SELECT s.signal_id, count(*) AS n, count(*) FILTER (WHERE s.zscore >= 3) AS strong, count(DISTINCT s.au2) AS soums, count(DISTINCT s.au2) FILTER (WHERE s.zscore >= 3) AS strong_soums,
+               arg_max(s.au2, s.zscore) AS top_au2, arg_max(s.period, s.zscore) AS top_period, max(s.zscore) AS top_z
+        FROM signals s GROUP BY 1""")
+    names = dict(db.execute("SELECT au2, au2_name || ' (' || au1_name || ')' FROM places").fetchall())
+    for r in out["signal_catalog"]:
+        r["top_name"] = names.get(r["top_au2"])
     if "hom_declarations" in have:
         out["declarations"] = _rows(db, """
             WITH last AS (SELECT *, row_number() OVER (PARTITION BY hom_name ORDER BY year DESC) rn FROM hom_declarations)

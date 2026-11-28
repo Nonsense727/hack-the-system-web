@@ -21,7 +21,7 @@ function strength(z) {
 }
 function journalistNav(active) {
   const item = (href, key) => h("a", {class: "btn" + (active === key ? "" : " text"), href}, t("r.nav." + key));
-  return h("div", {class: "toolbar"}, item("#/findings", "findings"), item("#/risk", "risk"), item("#/journalist", "pilot"), item("#/network", "network"));
+  return h("div", {class: "toolbar"}, item("#/findings", "findings"), item("#/signals", "signals"), item("#/risk", "risk"), item("#/journalist", "pilot"), item("#/network", "network"));
 }
 
 async function findingsPage(token) {
@@ -139,4 +139,37 @@ async function soumPage(token, au2, params) {
   paint(token, h("section", {class: "page-head"}, h("div", null, h("h1", {text: `${place.name}`}), h("p", {text: `${place.province} · ${period}`})),
     h("a", {class: "btn text", href: `#/risk?period=${period}`}, t("r.back"))), journalistNav("risk"), h("div", {class: "stack"}, sections,
     h("p", {class: "small muted", text: t("disclaimerLong")})));
+}
+
+// #/signals — the 22 risk signals: what each one detects, its source, how often it fired and where it was strongest.
+const SIGNAL_GROUPS = [
+  ["egazar", ["S1_allocation_spike", "S2_pre_election", "S3_protected_zone", "S5_non_auction_share", "S6_unregistered_dispute",
+              "S7a_split", "S7b_purpose_mismatch", "S9_oversize_batch", "S10a_plan_conflict", "S12_new_cluster",
+              "S13_purpose_upgrade", "S14_decision_before_app", "S16_noncompetitive", "S17_officer_pattern"]],
+  ["mle", ["S18a_single_participant", "S18b_ghost_bidders", "S18c_cover_bidder"]],
+  ["invest", ["S4_parcel_before_project", "S8a_risky_contractor", "S8b_contractor_concentration"]],
+  ["licence", ["S11a_licence_protected", "S11b_licence_holder"]],
+];
+async function signalsPage(token) {
+  await catalog();
+  const f = await api("/api/tool/findings");
+  const byId = Object.fromEntries((f.signal_catalog || []).map(r => [r.signal_id, r]));
+  const code = id => id.split("_")[0];
+  const order = SIGNAL_GROUPS.flatMap(g => g[1]).filter(id => byId[id]);
+  const chart = typeof chartCard === "function" ? chartCard(t("r.s.chart"), t("r.s.chartNote"), 560,
+    hbar(order.map(id => `${code(id)} ${t("r.s.n." + code(id))}`), [{name: t("r.s.strongSoums"), data: order.map(id => byId[id].strong_soums || 0),
+      color: cssVar("--primary")}], {labelWidth: 230, labels: p => p.value}),
+    p => { const id = order[order.length - 1 - p.dataIndex]; document.getElementById("sig-" + id)?.scrollIntoView({behavior: "smooth", block: "center"}); }) : null;
+  const groups = SIGNAL_GROUPS.map(([key, ids]) => h("section", {class: "card"},
+    h("h2", {text: t("r.s.g." + key)}),
+    table2([t("r.s.c.code"), t("r.s.c.signal"), t("r.s.c.values"), t("r.s.strong"), t("r.s.c.soums"), t("r.s.c.top")], ids.map(id => {
+      const r = byId[id] || {};
+      return [h("span", {class: "badge plain primary", id: "sig-" + id, text: code(id)}),
+        h("div", null, h("strong", {text: t("r.s.n." + code(id))}), h("p", {class: "small muted", text: t("r.s.d." + code(id))})),
+        num(r.n || 0), num(r.strong || 0), num(r.soums || 0),
+        r.top_au2 ? h("a", {href: soumHref(r.top_au2, r.top_period)}, `${r.top_name || r.top_au2}, ${r.top_period}`) : "—"];
+    }))));
+  paint(token, h("section", {class: "page-head"}, h("div", null, h("h1", {text: t("r.s.title")}), h("p", {text: t("r.s.subtitle")}))),
+    journalistNav("signals"), h("div", {class: "stack"}, chart, groups,
+      h("p", {class: "small muted", text: t("r.s.s15")}), h("p", {class: "small muted", text: t("disclaimerLong")})));
 }
