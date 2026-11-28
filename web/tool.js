@@ -137,7 +137,7 @@ async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
-  const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen",
+  const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen", hom: "citizen",
     journalist: "journalist", unit: "journalist", network: "journalist", findings: "journalist", risk: "journalist",
     soum: "journalist"}[parts[0]];
   markNav(section);
@@ -154,6 +154,7 @@ async function route() {
     if (parts[0] === "point" && parts[1]) return await pointPage(token, parts[1]);
     if (parts[0] === "mine") return minePage(token);
     if (parts[0] === "officer" && parts[2]) return await officerPage(token, parts[1], parts[2]);
+    if (parts[0] === "hom" && parts[2]) return await homPage(token, parts[1], parts[2]);
     if (parts[0] === "journalist") return await journalistPage(token, params);
     if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
     if (parts[0] === "network") return await networkPage(token, params);
@@ -351,8 +352,7 @@ function officerSummary(o) {
     h("p", null, h("a", {href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name)),
     prof.parcels != null ? h("p", {class: "small muted", text: t("officer.summary", {parcels: num(prof.parcels), max: num(prof.max_parcels_day)})}) : null,
     homBlock(hom, true),
-    h("a", {class: "btn outlined", style: {marginTop: "12px"}, href: "https://xacxom.iaac.mn/xacxom", target: "_blank",
-      rel: "noopener noreferrer"}, svgIcon(ICON.open), t("officer.homLink")));
+    h("a", {class: "btn outlined", style: {marginTop: "12px"}, href: `#/hom/${o.au2}/${encodeURIComponent(o.name)}`}, t("hom.open")));
 }
 function homBlock(hom, compact) {
   if (!hom || hom.available === false) return h("p", {class: "small muted", text: t("officer.homMissing")});
@@ -920,8 +920,7 @@ async function officerPage(token, au2, name) {
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: o.name}), h("p", {text: `${t("op.title")} · ${t("op.subtitle", {place: o.place || "", province: o.province || ""})}`})),
       h("div", {class: "stack", style: {gap: "8px", alignItems: "flex-end"}}, statusChips,
-        h("a", {class: "btn outlined", href: "https://xacxom.iaac.mn/xacxom", target: "_blank", rel: "noopener noreferrer"},
-          svgIcon(ICON.open), t("officer.homLink")))),
+        h("a", {class: "btn outlined", href: `#/hom/${au2}/${encodeURIComponent(name)}`}, t("hom.open")))),
     h("p", {class: "note", style: {marginBottom: "16px"}, text: t("op.coverage", {crawled: num(o.coverage.area_crawled), n: num(o.coverage.officer_parcels)})}),
     h("div", {class: "split"},
       h("div", {class: "stack"},
@@ -953,6 +952,62 @@ async function officerPage(token, au2, name) {
     (o.violations || []).length ? [violationTable(o.violations, au2, true),
       h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("v.note")})] : h("p", {class: "small muted", text: t("v.officerNone")})),
   view.querySelector(".split"));
+}
+
+// ------------------------------------------------------------------------------------------- ХОМ
+async function homPage(token, au2, name) {
+  const [decl, o] = await Promise.all([
+    api(`/api/tool/declarations?officer=${encodeURIComponent(name)}&au2=${encodeURIComponent(au2)}`),
+    api(`/api/tool/officer?au2=${encodeURIComponent(au2)}&name=${encodeURIComponent(name)}`).catch(() => ({found: false}))]);
+  const years = (decl.years || []).slice().sort((a, b) => a.year - b.year)
+    .map((y, i, all) => ({...y, yoy: i && Number.isFinite(y.assets_total) && Number.isFinite(all[i - 1].assets_total)
+      ? y.assets_total - all[i - 1].assets_total : null}));
+  const head = h("section", {class: "page-head"},
+    h("div", null, h("h1", {text: t("hom.title")}), h("p", {text: t("hom.subtitle", {hom: decl.hom_name || "—", officer: name})})),
+    h("a", {class: "btn outlined", href: `#/officer/${au2}/${encodeURIComponent(name)}`}, t("hom.officerPage")));
+  if (!years.length) return paint(token, back(`#/officer/${au2}/${encodeURIComponent(name)}`), head, h("p", {class: "note", text: t("hom.none")}));
+  const mnt = v => Number.isFinite(v) ? t("value.mnt", {n: num(v)}) : "—";
+  const income = y => (Number(y.income_declarant) || 0) + (Number(y.income_family) || 0);
+  const first = years[0], last = years[years.length - 1];
+  const decisionsByYear = o.by_year || {};
+  const tiles = h("div", {class: "grid", style: {marginBottom: "16px"}},
+    [[t("hom.assets", {year: last.year}), mnt(last.assets_total)],
+     [t("hom.growth", {from: first.year, to: last.year}), mnt((Number(last.assets_total) || 0) - (Number(first.assets_total) || 0))],
+     [t("hom.income"), mnt(last.income_cumulative)]].map(([label, value]) =>
+      h("section", {class: "card"}, h("h3", {text: label}), h("p", {class: "num", style: {fontSize: "var(--fs-l)", fontWeight: 500, marginTop: "8px"}, text: value}))));
+  const maxAssets = Math.max(1, ...years.map(y => Number(y.assets_total) || 0));
+  const chart = card(t("hom.chart"), h("div", {class: "columns"}, years.map(y => h("div", null,
+    h("i", {style: {height: `${((Number(y.assets_total) || 0) / maxAssets) * 100}%`}, "data-tip": `${y.year}: ${mnt(y.assets_total)}`})))),
+    h("div", {class: "columns-axis"}, years.map(y => h("span", {text: String(y.year)}))));
+  const table = card(t("hom.byYear"), h("div", {class: "table-wrap"}, h("table", null,
+    h("thead", null, h("tr", null, ["year", "position", "income", "realEstate", "land", "vehicles", "savings", "loans", "total", "change", "sinceFirst", "decisions"]
+      .map((k, i) => h("th", {class: i >= 2 ? "num" : null, text: t("hom.col." + k)})))),
+    h("tbody", null, years.map(y => h("tr", null,
+      h("td", {class: "num", text: String(y.year)}), h("td", {class: "small", text: [y.position, y.organization].filter(Boolean).join(", ")}),
+      h("td", {class: "num", text: mnt(income(y))}), h("td", {class: "num", text: mnt(y.real_estate_value)}),
+      h("td", {class: "num", text: mnt(y.land_value)}), h("td", {class: "num", text: mnt(y.vehicles_value)}),
+      h("td", {class: "num", text: mnt(y.savings)}), h("td", {class: "num", text: mnt(y.loans)}),
+      h("td", {class: "num", style: {fontWeight: 500}, text: mnt(y.assets_total)}), h("td", {class: "num", text: mnt(y.yoy)}),
+      h("td", {class: "num", text: mnt(y.assets_change)}),
+      h("td", {class: "num", text: num(decisionsByYear[String(y.year)] || 0)})))))));
+  const over = years.filter(y => Number.isFinite(y.yoy) && y.yoy > income(y) && income(y) > 0);
+  const cumulative = Number.isFinite(last.assets_change) && Number.isFinite(last.income_cumulative) && years.length > 1
+    ? t(last.assets_change > last.income_cumulative ? "hom.cumulativeOver" : "hom.cumulativeOk",
+        {from: first.year, to: last.year, change: mnt(last.assets_change), income: mnt(last.income_cumulative)}) : null;
+  const riskRows = (o.violations || []).length;
+  const compare = card(t("hom.compare"),
+    h("ul", {class: "list"},
+      over.length ? over.map(y => h("li", null, h("span", {class: "badge warn", text: String(y.year)}),
+        h("span", {text: t("hom.growthOverIncome", {year: y.year, change: mnt(y.yoy), income: mnt(income(y))})})))
+        : h("li", {text: t("hom.growthOk")}),
+      cumulative ? h("li", {style: last.assets_change > last.income_cumulative ? {fontWeight: 500} : null, text: cumulative}) : null,
+      o.found ? h("li", null, h("span", {text: t("hom.decisions", {n: num(o.coverage?.officer_parcels || 0)})})) : null,
+      o.found ? h("li", null, h("a", {href: `#/officer/${au2}/${encodeURIComponent(name)}`}, t("hom.risks", {n: num(riskRows)}))) : null),
+    h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("hom.note")}));
+  const texts = card(t("hom.text"), kv([[t("hom.landText"), last.land_text], [t("hom.vehiclesText"), last.vehicles_text],
+    [t("hom.investmentsText"), last.investments_text]]));
+  paint(token, back(`#/officer/${au2}/${encodeURIComponent(name)}`), head, tiles,
+    h("div", {class: "split"}, h("div", {class: "stack"}, compare, table), h("div", {class: "stack"}, chart, texts)));
 }
 
 // ------------------------------------------------------------------------------------------- journalist
