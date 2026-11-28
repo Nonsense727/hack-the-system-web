@@ -1,7 +1,7 @@
 # hack-the-system-web
 
-Frontend and read API for the **land-allocation early-warning system** (Hack the System: Tech Against
-Corruption, 2026). The backend repo ([Nonsense727/hack-the-system](https://github.com/Nonsense727/hack-the-system))
+Frontend and read API for the **land-allocation early-warning system** — live at https://hack-the-system-web.vercel.app (Hack the System: Tech Against
+Corruption, 2026). The backend ([Nonsense727/hack-the-system-backend](https://github.com/Nonsense727/hack-the-system-backend), public snapshot of the team's working repo)
 crawls public Mongolian data, computes the risk signals and publishes a privacy-checked **data bundle**.
 This repo turns that bundle into a dashboard and an API whose responses you shape yourself.
 
