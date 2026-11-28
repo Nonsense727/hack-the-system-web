@@ -55,7 +55,7 @@ def available() -> dict:
     synthetic bundle may carry it empty."""
     datasets, rows = D.schema()["datasets"], D.manifest().get("rows") or {}
     has = lambda name: name in datasets and (rows.get(name) or 0) > 0  # noqa: E731
-    return {"cadastre": has("cadastre_parcels"), "hom": has("officer_hom")}
+    return {"cadastre": has("cadastre_parcels"), "hom": has("officer_hom"), "geom": has("cadastre_geom")}
 
 
 def _rows(db, sql, args=()) -> list[dict]:
@@ -527,3 +527,78 @@ def graph(db, au2: str, cell: str, since: int) -> dict:
                 edge(rid, f"registry:{other['id']}", kind or "linked", "key", "graph.json")
     return {"found": True, "au2": au2, "cell": cell, "since": since, "nodes": list(nodes.values()), "edges": edges,
             "parcels_shown": len(chosen), "parcels_total": data["parcels_total"]}
+
+
+# ------------------------------------------------------------------------------------------------ point
+NEAR_LAT, NEAR_LON = 0.00045, 0.00067          # about 50 m at Mongolian latitudes
+PILOT_BOX = (41.0, 52.5, 87.0, 120.5)           # Mongolia: lat range, lon range
+
+
+def _ring_contains(ring, x, y) -> bool:
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / ((y2 - y1) or 1e-15) + x1:
+            inside = not inside
+    return inside
+
+
+def polygon_contains(geometry: dict, x: float, y: float) -> bool:
+    """Point in a GeoJSON Polygon / MultiPolygon (outer ring in, holes out)."""
+    polygons = [geometry["coordinates"]] if geometry.get("type") == "Polygon" else geometry.get("coordinates", [])
+    for rings in polygons:
+        if rings and _ring_contains([tuple(p[:2]) for p in rings[0]], x, y) and \
+                not any(_ring_contains([tuple(p[:2]) for p in hole], x, y) for hole in rings[1:]):
+            return True
+    return False
+
+
+def _parcel_brief(db, pid: str) -> dict:
+    row = _row(db, "SELECT parcel_id, au2, valid_from, valid_till, is_current, landuse_desc, area_m2, bulk_day "
+                   "FROM cadastre_parcels WHERE parcel_id = ?", [pid]) or {"parcel_id": pid}
+    det = _row(db, "SELECT app_type, app_status, app_registered, decision_date, decision_no, officer, right_type "
+                   "FROM parcel_details WHERE parcel_id = ?", [pid])
+    row["detail"] = dict(det, status_class=status_class(det.get("app_status"))) if det else None
+    row["signals"] = [r["signal_id"] for r in _rows(db, "SELECT DISTINCT signal_id FROM flags WHERE parcel_id = ? "
+                                                        "ORDER BY signal_id", [pid])]
+    return row
+
+
+def point(db, lat: float, lon: float) -> dict:
+    """Parcels that contain the point (polygons), parcels within about 50 m, and the history at that place."""
+    have = available()
+    inside, ids = [], set()
+    if have["geom"]:
+        for pid, au2, geometry in db.execute(
+                "SELECT parcel_id, au2, geometry FROM cadastre_geom WHERE xmin <= ? AND xmax >= ? AND ymin <= ? AND ymax >= ?",
+                [lon, lon, lat, lat]).fetchall():
+            shape = parse_json(geometry, None)
+            if shape and pid not in ids and polygon_contains(shape, lon, lat):
+                ids.add(pid)
+                inside.append(dict(_parcel_brief(db, pid), geometry=shape))
+    near = []
+    if have["cadastre"]:
+        for row in _rows(db, """
+                SELECT parcel_id, lat, lon FROM cadastre_parcels
+                WHERE abs(lat - ?) < ? AND abs(lon - ?) < ? ORDER BY (lat - ?) ^ 2 + ((lon - ?) * 0.67) ^ 2 LIMIT 40""",
+                         [lat, NEAR_LAT, lon, NEAR_LON, lat, lon]):
+            if row["parcel_id"] in ids:
+                continue
+            brief = _parcel_brief(db, row["parcel_id"])
+            brief["distance_m"] = round(math.hypot((row["lat"] - lat) * 111_320, (row["lon"] - lon) * 111_320 * math.cos(math.radians(lat))))
+            near.append(brief)
+    inside.sort(key=lambda r: (r.get("valid_from") or "", r["parcel_id"]))
+    au2 = next((r.get("au2") for r in inside + near if r.get("au2")), None)
+    place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) if au2 else None
+    return {"lat": lat, "lon": lon, "au2": au2, "place": (place or {}).get("au2_name"), "province": (place or {}).get("au1_name"),
+            "pilot": au2 in PILOT if au2 else False, "datasets": have, "inside": inside, "near": near[:15],
+            "snapshot": snapshot_of(inside, near)}
+
+
+def snapshot_of(inside: list[dict], near: list[dict]) -> dict:
+    """What a saved point remembers: per parcel, whether it is current, its application status and decision date."""
+    out = {}
+    for row in inside + [r for r in near if r.get("distance_m", 999) <= 30]:
+        det = row.get("detail") or {}
+        out[row["parcel_id"]] = {"is_current": row.get("is_current"), "app_status": det.get("app_status"),
+                                 "decision_date": det.get("decision_date")}
+    return out

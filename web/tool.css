@@ -134,7 +134,7 @@ main { flex: 1; width: min(1200px, 100%); margin: 0 auto; padding: 24px 16px 32p
   background: transparent; font-size: var(--fs-m); font-variant-numeric: tabular-nums; }
 .field input:focus { outline: none; border: 2px solid var(--primary); padding: 15px; }
 .field label { position: absolute; left: 12px; top: -10px; padding: 0 4px; font-size: var(--fs-s); line-height: 20px;
-  color: var(--on-surface-variant); background: var(--surface); }
+  color: var(--on-surface-variant); background: var(--surface-lowest); }
 .search-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 24px;
   border-radius: 20px; border: 0; cursor: pointer; font-size: var(--fs-s); font-weight: 500; text-decoration: none; white-space: nowrap; }

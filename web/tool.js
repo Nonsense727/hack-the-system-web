@@ -137,7 +137,8 @@ async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
-  const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", journalist: "journalist", unit: "journalist"}[parts[0]];
+  const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen",
+    journalist: "journalist", unit: "journalist"}[parts[0]];
   markNav(section);
   clearMaps();
   tooltip.hidden = true;
@@ -149,6 +150,8 @@ async function route() {
     }
     if (parts[0] === "citizen") return citizenPage(token);
     if (parts[0] === "parcel" && parts[1]) return await parcelPage(token, parts[1]);
+    if (parts[0] === "point" && parts[1]) return await pointPage(token, parts[1]);
+    if (parts[0] === "mine") return minePage(token);
     if (parts[0] === "officer" && parts[2]) return await officerPage(token, parts[1], parts[2]);
     if (parts[0] === "journalist") return await journalistPage(token, params);
     if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
@@ -185,11 +188,24 @@ function citizenPage(token) {
   h("button", {class: "btn filled big", type: "submit"}, svgIcon(ICON.search), t("search.button")));
   const examples = h("div", {class: "chips"}, area.examples.map(ex =>
     h("a", {class: "chip", href: "#/parcel/" + ex.parcel_id}, h("span", {class: "num", text: ex.parcel_id}), t("example." + ex.kind))));
+  const coordInput = h("input", {id: "coord", inputmode: "decimal", autocomplete: "off", spellcheck: "false",
+    placeholder: "47.9176, 106.9822"});
+  const coordProblem = h("p", {class: "small", role: "alert", hidden: true, style: {color: "var(--error)"}});
+  const coordForm = h("form", {class: "search-row", onsubmit: event => {
+    event.preventDefault();
+    const c = parseCoordinate(coordInput.value);
+    if (!c) { coordProblem.textContent = t("search.coordBad"); coordProblem.hidden = false; return; }
+    location.hash = `#/point/${c.lat},${c.lon}`;
+  }}, h("div", {class: "field"}, h("label", {for: "coord", text: t("search.coordLabel")}), coordInput),
+  h("button", {class: "btn filled big", type: "submit"}, svgIcon(ICON.search), t("search.button")));
+  form.querySelector("button").className = "btn tonal big";
   paint(token,
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("nav.citizen")}), h("p", {text: t("home.citizen.text")})),
-      areaSwitch(() => route())),
-    h("section", {class: "card stack"}, form, problem,
+      h("a", {class: "btn outlined", href: "#/mine"}, t("search.mine"))),
+    h("section", {class: "card stack", style: {marginBottom: "16px"}}, coordForm, coordProblem,
+      h("p", {class: "small muted", text: t("search.coordHint")})),
+    h("section", {class: "card stack"}, h("h2", {text: t("search.byNumber")}), areaSwitch(() => route()), form, problem,
       h("div", {class: "stack", style: {gap: "8px"}}, h("h3", {text: t("search.examples")}), examples),
       h("p", {class: "small muted", text: t("area.stats", {current: num(area.current_parcels), crawled: num(area.crawled_parcels),
         officers: num(area.officers)})})));
@@ -286,6 +302,7 @@ async function parcelPage(token, pid) {
     h("div", {class: "split"}, left, right))) return;
   if (mapBox) {
     const map = baseMap(mapBox);
+    map.setView([p.lat ?? 47.9, p.lon ?? 106.9], 16);
     const color = cssVar("--primary");
     if (p.geometry) {
       const layer = L.geoJSON(p.geometry, {style: {color, weight: 2, fillOpacity: 0.15}}).addTo(map);
@@ -367,6 +384,162 @@ function sourcesCard(p) {
   if (p.officer?.hom?.available) items.push(t("source.hom"));
   items.push(t("source.bundle", {date: dateText(AREAS.generated_at)}));
   return card(t("section.sources"), h("ul", {class: "list"}, items.map(i => h("li", {text: i}))));
+}
+
+// ------------------------------------------------------------------------------------------- point
+let session = null;   // {phone, pin}, kept in memory only for this tab
+function parseCoordinate(text) {
+  const numbers = String(text || "").match(/-?\d+(?:\.\d+)?/g);
+  if (!numbers || numbers.length < 2) return null;
+  let [a, b] = numbers.slice(0, 2).map(Number);
+  if (a > 80 && b < 60) [a, b] = [b, a];            // "106.98, 47.91" written as lon, lat
+  if (!(a >= 41 && a <= 52.5 && b >= 87 && b <= 120.5)) return null;
+  return {lat: Number(a.toFixed(6)), lon: Number(b.toFixed(6))};
+}
+async function post(path, body) {
+  const response = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || t("error"));
+  return data;
+}
+function parcelRow(r, extra) {
+  const d = r.detail;
+  const state = r.is_current === false ? t("value.endedOn", {date: dateText(r.valid_till)}) : t("value.current");
+  return h("li", null,
+    h("span", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num"}, r.parcel_id), " ",
+      d ? statusBadge(d.status_class) : null,
+      h("span", {class: "muted", text: " · " + [r.landuse_desc, Number.isFinite(r.area_m2) ? t("value.m2", {n: num(r.area_m2)}) : null,
+        r.valid_from ? dateText(r.valid_from) : null, state].filter(Boolean).join(" · ")})),
+    extra ? h("span", {class: "small muted num", text: extra}) : null);
+}
+async function pointPage(token, text) {
+  const c = parseCoordinate(decodeURIComponent(text));
+  if (!c) return paint(token, back("#/citizen"), h("p", {class: "note warn", text: t("search.coordBad")}));
+  const p = await api(`/api/tool/point?lat=${c.lat}&lon=${c.lon}`);
+  const events = [];
+  for (const r of p.inside) {
+    if (r.valid_from) events.push({date: r.valid_from, kind: "registered", text: r.parcel_id + (r.bulk_day ? " · " + t("badge.bulk") : "")});
+    if (r.valid_till) events.push({date: r.valid_till, kind: "ended", text: r.parcel_id});
+    if (r.detail?.app_registered) events.push({date: r.detail.app_registered, kind: "application", text: [r.parcel_id, r.detail.app_type].join(" · ")});
+    if (r.detail?.decision_date) events.push({date: r.detail.decision_date, kind: "decision", text: [r.parcel_id, r.detail.decision_no ? "№" + r.detail.decision_no : null, r.detail.officer].filter(Boolean).join(" · ")});
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date));
+  const mapBox = h("div", {class: "map short", role: "img", "aria-label": t("section.land")});
+  const inside = card(t("point.inside"), p.inside.length ? h("ul", {class: "list"}, p.inside.map(r => parcelRow(r))) :
+    h("div", {class: "stack", style: {gap: "8px"}}, h("p", {text: t("point.insideNone")}), h("p", {class: "small muted", text: t("point.why")})));
+  const history = events.length ? card(t("point.history"), h("ol", {class: "timeline"}, events.map(e =>
+    h("li", {class: ["decision", "registered"].includes(e.kind) ? "key" : ""}, h("span", {class: "when", text: e.date}),
+      h("strong", {text: t("event." + e.kind)}), h("span", {class: "muted", text: " · " + e.text}))))) : null;
+  const near = card(t("point.near"), p.near.length ? h("ul", {class: "list"}, p.near.map(r => parcelRow(r, t("point.distance", {n: num(r.distance_m)})))) :
+    h("p", {class: "small muted", text: t("point.nearNone")}));
+  const dateInput = h("input", {type: "date", id: "applied-on", max: new Date().toISOString().slice(0, 10)});
+  const compareOut = h("div", {class: "stack", style: {gap: "8px"}});
+  dateInput.addEventListener("change", () => {
+    const mine = dateInput.value;
+    if (!mine) { compareOut.replaceChildren(); return; }
+    const day = s => Date.parse(String(s).slice(0, 10) + "T00:00:00Z");
+    const lines = p.inside.filter(r => r.is_current !== false).map(r => {
+      const d = r.detail;
+      if (!d || !d.app_registered) return h("p", {class: "small", text: t("compare.noDetail", {parcel: r.parcel_id})});
+      const diff = Math.round((day(d.app_registered) - day(mine)) / 86400000);
+      return h("p", {class: diff > 0 ? "note warn" : "small"}, diff > 0
+        ? t("compare.later", {parcel: r.parcel_id, app: dateText(d.app_registered), days: num(diff), decision: d.decision_date ? dateText(d.decision_date) : t("value.missing")})
+        : t("compare.earlier", {parcel: r.parcel_id, app: dateText(d.app_registered), days: num(-diff)}));
+    });
+    compareOut.replaceChildren(...lines, h("p", {class: "small muted", text: t("compare.note")}));
+  });
+  const compare = card(t("compare.title"), h("p", {class: "small muted", text: t("compare.text")}),
+    h("div", {class: "field", style: {margin: "16px 0 8px"}}, h("label", {for: "applied-on", text: t("compare.label")}), dateInput), compareOut);
+  const phone = h("input", {id: "save-phone", inputmode: "tel", autocomplete: "tel", value: session?.phone || ""});
+  const pin = h("input", {id: "save-pin", type: "password", inputmode: "numeric", autocomplete: "off", maxlength: "6", value: session?.pin || "0000"});
+  const label = h("input", {id: "save-label", maxlength: "60"});
+  const saveOut = h("div");
+  const saveBtn = h("button", {class: "btn filled", type: "submit"}, t("save.button"));
+  const saveForm = h("form", {class: "stack", onsubmit: async event => {
+    event.preventDefault();
+    saveBtn.disabled = true;
+    try {
+      const data = await post("/api/tool/watch/save", {phone: phone.value, pin: pin.value, lat: c.lat, lon: c.lon,
+        label: label.value, applied_on: dateInput.value || null});
+      session = {phone: phone.value, pin: pin.value};
+      saveOut.replaceChildren(h("p", {class: "note"}, t("save.done"), " ", h("a", {href: "#/mine"}, t("search.mine")),
+        data.storage === "temporary" ? h("span", {text: " " + t("save.temporary")}) : null));
+    } catch (error) {
+      saveOut.replaceChildren(h("p", {class: "note warn", text: error.message}));
+    } finally { saveBtn.disabled = false; }
+  }}, h("div", {class: "field"}, h("label", {for: "save-phone", text: t("save.phone")}), phone),
+  h("div", {class: "field"}, h("label", {for: "save-pin", text: t("save.pin")}), pin),
+  h("div", {class: "field"}, h("label", {for: "save-label", text: t("save.label")}), label), saveBtn, saveOut,
+  h("p", {class: "small muted", text: t("save.privacy")}));
+  const save = card(t("save.title"), h("p", {class: "small muted", style: {marginBottom: "16px"}, text: t("save.text")}), saveForm);
+  if (!paint(token, back("#/citizen"),
+    h("section", {class: "page-head"},
+      h("div", null, h("h1", {text: t("point.title", {lat: c.lat, lon: c.lon})}), h("p", {text: [p.place, p.province].filter(Boolean).join(", ")}))),
+    p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("point.notPilot")}),
+    h("div", {class: "split"},
+      h("div", {class: "stack"}, h("section", {class: "card"}, mapBox), inside, history, near),
+      h("div", {class: "stack"}, compare, save)))) return;
+  const map = baseMap(mapBox);
+  map.setView([c.lat, c.lon], 17);
+  const shapes = L.featureGroup().addTo(map);
+  for (const r of p.inside) {
+    if (!r.geometry) continue;
+    const current = r.is_current !== false;
+    L.geoJSON(r.geometry, {style: {color: cssVar(current ? "--primary" : "--outline"), weight: 2, dashArray: current ? null : "6 4",
+      fillOpacity: current ? 0.15 : 0.03}}).bindTooltip(r.parcel_id).addTo(shapes);
+  }
+  L.circleMarker([c.lat, c.lon], {radius: 7, color: cssVar("--surface-lowest"), weight: 2, fillColor: cssVar("--accent"), fillOpacity: 1}).addTo(map);
+  if (shapes.getLayers().length) map.fitBounds(shapes.getBounds(), {maxZoom: 18, padding: [20, 20]});
+}
+
+function changeText(ch) {
+  return t("change." + ch.kind, {parcel: ch.parcel_id, after: ch.after || ""});
+}
+function minePage(token) {
+  const phone = h("input", {id: "mine-phone", inputmode: "tel", autocomplete: "tel", value: session?.phone || ""});
+  const pin = h("input", {id: "mine-pin", type: "password", inputmode: "numeric", autocomplete: "off", maxlength: "6", value: session?.pin || "0000"});
+  const out = h("div", {class: "stack"});
+  const render = data => {
+    if (!data.known) { out.replaceChildren(h("p", {class: "note", text: t("mine.unknown")})); return; }
+    if (!data.points.length) { out.replaceChildren(h("p", {class: "note", text: t("mine.none")})); return; }
+    out.replaceChildren(...data.points.map(pt => {
+      const act = async (action) => {
+        try { render(await post("/api/tool/watch/" + action, {...session, id: pt.id})); }
+        catch (error) { out.prepend(h("p", {class: "note warn", text: error.message})); }
+      };
+      return h("section", {class: "card stack", style: {gap: "8px"}},
+        h("div", {class: "search-row", style: {justifyContent: "space-between"}},
+          h("h2", {text: pt.label || `${pt.lat}, ${pt.lon}`}),
+          pt.changes.length ? h("span", {class: "badge warn", text: t("mine.changes", {n: pt.changes.length})})
+            : h("span", {class: "badge plain", text: t("mine.noChange")})),
+        h("p", {class: "small muted", text: [pt.place, t("mine.parcels", {n: num(pt.parcels)}), t("mine.saved", {date: dateText(pt.created_at)}),
+          pt.applied_on ? t("compare.label") + ": " + pt.applied_on : null].filter(Boolean).join(" · ")}),
+        pt.changes.length ? h("ul", {class: "list"}, pt.changes.map(ch => h("li", null,
+          h("a", {href: "#/parcel/" + ch.parcel_id}, changeText(ch))))) : null,
+        h("div", {class: "search-row"},
+          h("a", {class: "btn tonal", href: `#/point/${pt.lat},${pt.lon}`}, t("point.open")),
+          pt.changes.length ? h("button", {class: "btn text", type: "button", onclick: () => act("seen")}, t("mine.seen")) : null,
+          h("button", {class: "btn text", type: "button", onclick: () => act("delete")}, t("mine.delete"))));
+    }), ...(data.storage === "temporary" ? [h("p", {class: "small muted", text: t("save.temporary")})] : []));
+  };
+  const button = h("button", {class: "btn filled", type: "submit"}, t("mine.button"));
+  const form = h("form", {class: "search-row", onsubmit: async event => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const data = await post("/api/tool/watch/list", {phone: phone.value, pin: pin.value});
+      session = {phone: phone.value, pin: pin.value};
+      render(data);
+    } catch (error) {
+      out.replaceChildren(h("p", {class: "note warn", text: error.message}));
+    } finally { button.disabled = false; }
+  }}, h("div", {class: "field"}, h("label", {for: "mine-phone", text: t("save.phone")}), phone),
+  h("div", {class: "field", style: {maxWidth: "200px", minWidth: "140px"}}, h("label", {for: "mine-pin", text: t("save.pin")}), pin), button);
+  paint(token, back("#/citizen"),
+    h("section", {class: "page-head"}, h("div", null, h("h1", {text: t("mine.title")}), h("p", {text: t("mine.text")}))),
+    h("section", {class: "card stack", style: {marginBottom: "16px"}}, form, h("p", {class: "small muted", text: t("save.privacy")})),
+    out);
+  if (session) form.requestSubmit();
 }
 
 // ------------------------------------------------------------------------------------------- officer
