@@ -431,7 +431,7 @@
   "tool.area.stats": "{current} нэгж талбар · {crawled} нь дэлгэрэнгүйтэй · {officers} мэргэжилтэн",
   "tool.search.label": "Нэгж талбарын дугаар",
   "tool.search.button": "Хайх",
-  "tool.search.examples": "Жишээ",
+  "tool.search.examples": "Жишээ дугаар (хайлтыг турших)",
   "tool.search.bad": "Зөвхөн тоо оруулна уу.",
   "tool.example.rich": "Олон дохиотой",
   "tool.example.progress": "Явцад байгаа хүсэлт",
@@ -798,5 +798,9 @@
   "tool.n.edge.companion": "Үргэлж ялагддаг хамтрагч",
   "tool.n.edge.built_by": "Төсөл гүйцэтгэсэн",
   "tool.n.edge.held_by": "Лиценз эзэмшдэг",
-  "tool.n.edge.linked": "Холбоотой"
+  "tool.n.edge.linked": "Холбоотой",
+  "tool.featured.title": "Шалгах цэгүүд",
+  "tool.featured.text": "Өнгөрсөн бүртгэлээс олдсон, иргэнд шударга бус байж болзошгүй газрууд. Дарж түүхийг нь харна уу.",
+  "tool.featured.all": "Бүх төрлийг харах",
+  "tool.featured.loading": "Шалгах цэгүүдийг ачаалж байна…"
 }
