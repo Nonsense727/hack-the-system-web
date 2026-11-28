@@ -221,3 +221,19 @@ def network(db, au2: str | None = None, q: str = "", node: str = "", depth: int 
     ids = places + top("officer", 14) + top("company", 14) + top("official", 10) + top("auction", 10) + top("bidder", 12) \
         + top("signal", 8) + top("licence", 6) + top("project", 6)
     return {"found": True, "mode": "overview", **_subgraph(net, ids, limit), **meta}
+
+
+DECL_COLUMNS = ("year", "position", "organization", "income_declarant", "income_family", "income_asset_sales",
+                "real_estate_units", "real_estate_value", "land_value", "vehicles_value", "savings", "loans",
+                "assets_total", "assets_change", "income_cumulative", "land_text", "vehicles_text", "investments_text")
+
+
+def declarations(db, officer: str, au2: str | None = None) -> dict:
+    """Hand-exported asset declarations (backend dataset hom_declarations) of one officer, by year."""
+    if "hom_declarations" not in _tables(db):
+        return {"available": False, "officer": officer, "years": []}
+    cols = ", ".join(DECL_COLUMNS)
+    sql = f"SELECT hom_name, au2, {cols} FROM hom_declarations WHERE officer_key = ?" + (" AND (au2 = ? OR au2 IS NULL)" if au2 else "")
+    rows = _rows(db, sql + " ORDER BY year", [officer] + ([au2] if au2 else []))
+    clean = [{k: clean_number(v) if isinstance(v, float) else v for k, v in r.items()} for r in rows]
+    return {"available": True, "officer": officer, "hom_name": clean[0]["hom_name"] if clean else None, "years": clean}
