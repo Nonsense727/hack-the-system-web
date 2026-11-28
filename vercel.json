@@ -8,7 +8,7 @@
     "api/index.py": {
       "includeFiles": "{server/**,data/v1/**,web/i18n/**,queries/**,contract/**}",
       "memory": 1024,
-      "maxDuration": 30
+      "maxDuration": 60
     }
   },
   "rewrites": [

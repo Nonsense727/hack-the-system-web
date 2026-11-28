@@ -264,3 +264,21 @@ def test_hf_paths_are_cleaned():
     for bad in ("../secret", "raw/../../etc", "a\x00b"):
         with pytest.raises(HF.BadPath):
             HF.clean(bad)
+
+
+def test_hf_stats_on_bundle_dataset(monkeypatch, client):
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("TEAM_KEY", "secret")
+    key = {"X-Team-Key": "secret"}
+    status, _, body = client.get("/api/hf/stats?path=bundle:risk&group=period&agg=count,avg:risk,max:risk&order=period", key)
+    data = json.loads(body)
+    assert status == 200 and data["columns"] == ["period", "count", "avg_risk", "max_risk"]
+    assert [(r["period"], r["count"]) for r in data["rows"]] == [("2023", 3), ("2024", 3), ("2024-05", 3)]
+    status, _, body = client.get("/api/hf/stats?path=bundle:risk&agg=count&au2=in.01101,01102&period=eq.2024", key)
+    assert json.loads(body)["rows"] == [{"count": 2}]
+    status, headers, body = client.get("/api/hf/stats?path=bundle:risk&group=au2&agg=sum:risk&format=csv", key)
+    assert status == 200 and headers["Content-Type"].startswith("text/csv") and body.decode().startswith("au2,sum_risk")
+    for bad in ("group=nope", "agg=sum:nope", "agg=drop:risk", "order=-nope", "risk=gte.abc"):
+        assert client.get(f"/api/hf/stats?path=bundle:risk&{bad}", key)[0] == 400, bad
+    assert client.get("/api/hf/stats?path=bundle:nope", key)[0] == 400
+    assert client.get("/api/hf/stats?path=bundle:risk")[0] == 401
