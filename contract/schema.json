@@ -1019,6 +1019,128 @@
      "description": "JSON list of auction codes (up to 30)"
     }
    ]
+  },
+  "cadastre_parcels": {
+   "file": "cadastre_parcels.parquet",
+   "description": "Cadastral parcels of the land tool's pilot areas (Мандал 04322, Баянзүрх 01110), current and ended, one row per parcel id. History is rebuilt from old_parcel_id and ended rows. No owner fields.",
+   "columns": [
+    {
+     "name": "parcel_id",
+     "type": "VARCHAR",
+     "description": "Cadastral parcel id"
+    },
+    {
+     "name": "old_parcel_id",
+     "type": "VARCHAR",
+     "description": "Previous parcel id as published (identifier-like values only; 10 digits = a parcel id in this table, 14 digits = an older system's id)"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "valid_from",
+     "type": "VARCHAR",
+     "description": "Date the parcel record starts (YYYY-MM-DD); the allocation date proxy used by S1/S2"
+    },
+    {
+     "name": "valid_till",
+     "type": "VARCHAR",
+     "description": "Date the record ended (YYYY-MM-DD), null while current"
+    },
+    {
+     "name": "is_current",
+     "type": "BOOLEAN",
+     "description": "True for the current record"
+    },
+    {
+     "name": "landuse",
+     "type": "VARCHAR",
+     "description": "Land use code"
+    },
+    {
+     "name": "landuse_desc",
+     "type": "VARCHAR",
+     "description": "Land use (Mongolian)"
+    },
+    {
+     "name": "area_m2",
+     "type": "DOUBLE",
+     "description": "Area (m²)"
+    },
+    {
+     "name": "lon",
+     "type": "DOUBLE",
+     "description": "Longitude of a point on the parcel"
+    },
+    {
+     "name": "lat",
+     "type": "DOUBLE",
+     "description": "Latitude of a point on the parcel"
+    },
+    {
+     "name": "bulk_day",
+     "type": "BOOLEAN",
+     "description": "True if valid_from is a bulk-import day of that soum (ew bulk_load_days): not an allocation day"
+    }
+   ]
+  },
+  "officer_hom": {
+   "file": "officer_hom.parquet",
+   "description": "Candidate name matches between responsible officers (initial + given name on egazar decisions) and the public asset-declaration list (source 17). A name match only, never an identity: the list publishes no personal id. Declarants are public officials.",
+   "columns": [
+    {
+     "name": "officer",
+     "type": "VARCHAR",
+     "description": "Officer name as published on decisions"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "hom_id",
+     "type": "VARCHAR",
+     "description": "Declarant number in the public list"
+    },
+    {
+     "name": "hom_name",
+     "type": "VARCHAR",
+     "description": "Declarant's name as published (public official)"
+    },
+    {
+     "name": "organization",
+     "type": "VARCHAR",
+     "description": "Declarant's organisation"
+    },
+    {
+     "name": "position",
+     "type": "VARCHAR",
+     "description": "Declarant's position"
+    },
+    {
+     "name": "years",
+     "type": "VARCHAR",
+     "description": "JSON list of declaration years"
+    },
+    {
+     "name": "land_related",
+     "type": "BOOLEAN",
+     "description": "Organisation or position is in land administration"
+    },
+    {
+     "name": "same_area",
+     "type": "BOOLEAN",
+     "description": "Organisation names the officer's soum/district"
+    },
+    {
+     "name": "match_basis",
+     "type": "VARCHAR",
+     "description": "How the candidate was matched"
+    }
+   ]
   }
  },
  "files": {
