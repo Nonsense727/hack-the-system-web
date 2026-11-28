@@ -247,3 +247,10 @@ small { font-size: 14px; }
 .auction-table tbody tr { cursor: default; }
 .auction-table tbody tr:hover { background: none; }
 .auction-table td.auction-high { color: #8c392d; font-weight: 700; }
+.live-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 6px; font-size: 13.5px; }
+.live-link { color: var(--teal); font-weight: 650; }
+.live-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); border: 1px solid var(--edge); border-radius: 10px; padding: 16px 18px; background: var(--paper, #fff); color: var(--ink); }
+.live-dialog::backdrop { background: rgba(20, 30, 24, 0.45); }
+.live-dialog .title-line { justify-content: space-between; flex-wrap: nowrap; }
+.live-dialog h2 { font-size: 17px; margin: 0; flex: 1 1 auto; min-width: 0; width: auto; }
+.live-frame { width: 100%; height: min(60vh, 560px); border: 1px solid var(--edge); border-radius: 6px; background: #fff; margin: 8px 0; }

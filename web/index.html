@@ -16,6 +16,7 @@
   <script defer src="/checks.js"></script>
   <script defer src="/officers.js"></script>
   <script defer src="/auctions.js"></script>
+  <script defer src="/live.js"></script>
   <script defer src="/network.js"></script>
   <script defer src="/alerts.js"></script>
   <script defer src="/cells.js"></script>
@@ -217,6 +218,11 @@
       <h3>{{ui.kind.licence}}</h3><p>{{ui.method.licences}}</p>
       <h3>{{ui.method.yearTitle}}</h3><p>{{ui.method.years}}</p>
     </div>
+  </dialog>
+  <dialog id="live-dialog" class="live-dialog" aria-labelledby="live-title">
+    <div class="title-line"><h2 id="live-title"></h2><button type="button" class="text-button" id="live-close">{{ui.common.close}}</button></div>
+    <p id="live-note" class="minor"></p>
+    <div id="live-body"></div>
   </dialog>
 </body>
 </html>
