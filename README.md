@@ -150,17 +150,21 @@ Actions log, fix, push again. Keep pushing to the same branch as long as you lik
 
 ## Deploy (shared environment for other developers)
 
-| Part | Where | How it updates |
+One Vercel project serves everything; every push to `main` (including the CI data syncs) redeploys it.
+
+| Part | On Vercel | Source |
 |---|---|---|
-| API + data (`server/`, `data/v1`) | any container host via `Dockerfile`; default a Hugging Face Space (`make deploy-api`) | run `git pull && make deploy-api` after new data arrives |
-| Dashboard (`web/`) | Vercel, static: `scripts/build_static.py` → `dist/` | every push to `main` (Vercel GitHub integration) |
+| Dashboard | static files in `dist/` | `scripts/build_static.py` (stdlib only; same HTML as `python -m server`) |
+| API `/api/*` | Python function `api/index.py` | the same `server.app.Handler`, reading the committed `data/v1` (bundled via `includeFiles`) |
 
-Vercel forwards `/api/*` to the API host (`vercel.json` → `rewrites`), so the page keeps calling `/api/...` on its
-own origin: no CORS, no frontend config. To use another API host (Render, Railway, Fly.io: all run the
-`Dockerfile`, which listens on `$PORT`), change that one URL in `vercel.json`.
+First time: Vercel → **Add New → Project → Import** `Nonsense727/hack-the-system-web` → Framework preset **Other** →
+**Deploy**. Everything else comes from `vercel.json`.
 
-**The deployed API serves the whole bundle to anyone who has the URL.** Keep the host private or behind
-access control unless the team has decided the bundle may be public.
+Another host for the API: the `Dockerfile` runs the server on `$PORT` (Render, Railway, Fly.io, ...); then point the
+`/api/:path*` rewrite in `vercel.json` at that host. (`make deploy-api` targets a Hugging Face Docker Space, which now
+needs an HF PRO subscription.)
+
+**The deployed API serves the whole bundle to anyone who has the URL** (team decision 2026-11-28: public).
 
 ## Access
 
