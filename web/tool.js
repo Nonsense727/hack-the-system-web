@@ -138,7 +138,8 @@ async function route() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
   const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen",
-    journalist: "journalist", unit: "journalist", network: "journalist"}[parts[0]];
+    journalist: "journalist", unit: "journalist", network: "journalist", findings: "journalist", risk: "journalist",
+    soum: "journalist"}[parts[0]];
   markNav(section);
   clearMaps();
   tooltip.hidden = true;
@@ -156,6 +157,9 @@ async function route() {
     if (parts[0] === "journalist") return await journalistPage(token, params);
     if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
     if (parts[0] === "network") return await networkPage(token, params);
+    if (parts[0] === "findings") return await findingsPage(token);
+    if (parts[0] === "risk") return await riskPage(token, params);
+    if (parts[0] === "soum" && parts[1]) return await soumPage(token, parts[1], params);
     return homePage(token);
   } catch (error) {
     paint(token, h("div", {class: "note warn", role: "alert"}, error.message || t("error")));
@@ -170,7 +174,7 @@ function homePage(token) {
     h("section", {class: "page-head"}, h("div", null, h("h1", {text: t("title")}), h("p", {text: t("tagline")}))),
     h("div", {class: "home-cards"},
       tile("#/citizen", ICON.person, t("nav.citizen"), t("home.citizen.text")),
-      tile("#/journalist", ICON.news, t("nav.journalist"), t("home.journalist.text"))),
+      tile("#/findings", ICON.news, t("nav.journalist"), t("home.journalist.text"))),
     h("p", {class: "small muted", text: t("home.areas")}));
 }
 
@@ -982,7 +986,8 @@ async function journalistPage(token, params) {
   if (!paint(token,
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("j.title")}), h("p", {text: t("j.subtitle", {place: data.place || ""})})),
-      h("div", {class: "toolbar"}, h("a", {class: "btn", href: "#/network"}, t("x.title")), areaSwitch(() => route()))),
+      areaSwitch(() => route())),
+    journalistNav("pilot"),
     h("div", {class: "toolbar"},
       h("label", {for: "since"}, t("j.since"), sinceSelect), summary,
       h("button", {class: "btn text", type: "button", onclick: table}, svgIcon(ICON.download), t("u.download"))),

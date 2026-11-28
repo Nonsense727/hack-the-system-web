@@ -383,3 +383,8 @@ def test_linked_tables_endpoints(monkeypatch, client):
     assert client.json("/api/tool/entity?id=nope:1")["found"] is False
     assert client.json("/api/tool/entity?id=", 400)
     TN._build.cache_clear()
+
+
+def test_findings_endpoint(client):
+    f = client.json("/api/tool/findings")
+    assert f["year"] and f["top_risk"] and "ub" in f and "auction_signals" in f and "officers" in f
