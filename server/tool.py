@@ -59,7 +59,7 @@ def available() -> dict:
 
 
 def _rows(db, sql, args=()) -> list[dict]:
-    result = db.execute(sql, list(args))
+    result = db.execute(sql, args if isinstance(args, dict) else list(args))
     columns = [c[0] for c in result.description]
     return [dict(zip(columns, [_clean(v) for v in row])) for row in result.fetchall()]
 
@@ -601,4 +601,86 @@ def snapshot_of(inside: list[dict], near: list[dict]) -> dict:
         det = row.get("detail") or {}
         out[row["parcel_id"]] = {"is_current": row.get("is_current"), "app_status": det.get("app_status"),
                                  "decision_date": det.get("decision_date")}
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ cases
+# Places to check first: a parcel ended and, at the same spot, a new parcel was granted to an applicant within two
+# years; and applications that egazar shows as refused. Built from the published cadastre and egazar detail only.
+# A case says "look here", never "this was corrupt": holders are masked, so a new parcel may go to the same person.
+NEW_GRANT = r"(Шинээр газар эзэмших|Дуудлага худалдаа|Давуу эрхээр|Төсөл сонгон|Төсөвт байгууллага|дүйцүүлэн газар олгох)"
+PRIVATISE = r"(нэг удаа үнэгүй|Худалдах, худалдан авах)"
+CASE_PLACE_LAT, CASE_PLACE_LON = 0.0001, 0.00015      # about 10 m: the same spot
+CASE_GAP_DAYS = (-30, 730)
+
+
+@lru_cache(maxsize=4)
+def _cases(stamp, au2):
+    with D.connect() as db:
+        return _build_cases(db, au2)
+
+
+def cases(db, au2: str) -> dict:
+    return _cases(D.etag("cases"), au2)
+
+
+def _build_cases(db, au2: str) -> dict:
+    have = available()
+    out = {"au2": au2, "datasets": have, "criteria": {"same_place_m": 10, "gap_days": list(CASE_GAP_DAYS)},
+           "reallocations": [], "refusals": [], "officers": []}
+    if have["cadastre"]:
+        out["reallocations"] = _rows(db, f"""
+            WITH y AS (
+                SELECT c.parcel_id, c.valid_from, c.landuse_desc, c.area_m2, c.lat, c.lon, c.old_parcel_id,
+                       d.app_type, d.app_registered, d.decision_date, d.decision_no, d.officer, d.app_status,
+                       CASE WHEN regexp_matches(d.app_type, '{NEW_GRANT}') THEN 'new_grant' ELSE 'privatise' END grant_kind
+                FROM cadastre_parcels c JOIN parcel_details d USING (parcel_id)
+                WHERE c.au2 = $au2 AND NOT c.bulk_day AND c.lat IS NOT NULL
+                  AND (regexp_matches(d.app_type, '{NEW_GRANT}') OR regexp_matches(d.app_type, '{PRIVATISE}'))),
+            x AS (
+                SELECT parcel_id, valid_from, valid_till, landuse_desc, area_m2, lat, lon FROM cadastre_parcels
+                WHERE au2 = $au2 AND NOT is_current AND valid_till IS NOT NULL AND lat IS NOT NULL),
+            pairs AS (
+                SELECT x.parcel_id x_id, x.valid_from x_from, x.valid_till x_till, x.landuse_desc x_use, x.area_m2 x_area,
+                       y.parcel_id y_id, y.valid_from y_from, y.landuse_desc y_use, y.area_m2 y_area, y.lat, y.lon,
+                       y.app_type y_type, y.app_registered y_app, y.decision_date y_decision, y.decision_no y_decision_no,
+                       y.officer, y.app_status y_status, y.grant_kind,
+                       date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE)) gap_days
+                FROM x JOIN y ON y.parcel_id <> x.parcel_id AND y.valid_from >= x.valid_from
+                     AND coalesce(y.old_parcel_id, '') <> x.parcel_id
+                     AND y.lat BETWEEN x.lat - {CASE_PLACE_LAT} AND x.lat + {CASE_PLACE_LAT}
+                     AND y.lon BETWEEN x.lon - {CASE_PLACE_LON} AND x.lon + {CASE_PLACE_LON}
+                WHERE date_diff('day', CAST(x.valid_till AS DATE), CAST(y.valid_from AS DATE))
+                      BETWEEN {CASE_GAP_DAYS[0]} AND {CASE_GAP_DAYS[1]}),
+            sig AS (SELECT parcel_id, list(DISTINCT signal_id) signals FROM flags
+                    WHERE au2 = $au2 AND parcel_id IS NOT NULL GROUP BY parcel_id)
+            SELECT p.*, list_distinct(flatten([coalesce(sx.signals, []), coalesce(sy.signals, [])])) signals
+            FROM pairs p LEFT JOIN sig sx ON sx.parcel_id = p.x_id LEFT JOIN sig sy ON sy.parcel_id = p.y_id
+            ORDER BY p.grant_kind, p.y_from DESC, p.x_id""", {"au2": au2})
+    out["refusals"] = _rows(db, """
+        SELECT d.parcel_id, d.app_type, d.app_status, d.app_status_date, d.app_registered, d.officer,
+               c.lat, c.lon, c.landuse_desc, c.area_m2
+        FROM parcel_details d LEFT JOIN cadastre_parcels c USING (parcel_id)
+        WHERE d.au2 = ? AND (d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%')
+        ORDER BY d.app_status_date DESC NULLS LAST""".replace("LEFT JOIN cadastre_parcels c USING (parcel_id)",
+                                                          "LEFT JOIN cadastre_parcels c USING (parcel_id)" if have["cadastre"]
+                                                          else "LEFT JOIN (SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE lat, NULL::DOUBLE lon, NULL::VARCHAR landuse_desc, NULL::DOUBLE area_m2) c USING (parcel_id)"),
+                           [au2])
+    officers: dict[str, dict] = {}
+    for row in out["reallocations"]:
+        if row["officer"]:
+            o = officers.setdefault(row["officer"], {"name": row["officer"], "new_grant": 0, "privatise": 0, "refusals": 0})
+            o[row["grant_kind"]] += 1
+    for row in out["refusals"]:
+        if row["officer"]:
+            officers.setdefault(row["officer"], {"name": row["officer"], "new_grant": 0, "privatise": 0, "refusals": 0})["refusals"] += 1
+    for o in officers.values():
+        o["total"] = o["new_grant"] + o["privatise"] + o["refusals"]
+        o["overlap"] = o["refusals"] > 0 and (o["new_grant"] + o["privatise"]) > 0
+    out["officers"] = sorted(officers.values(), key=lambda o: (-o["overlap"], -o["new_grant"], -o["total"], o["name"]))
+    by_officer = {o["name"]: o for o in out["officers"]}
+    for row in out["reallocations"] + out["refusals"]:
+        o = by_officer.get(row.get("officer"))
+        row["officer_cases"] = o["total"] if o else 0
+        row["officer_overlap"] = bool(o and o["overlap"])
     return out

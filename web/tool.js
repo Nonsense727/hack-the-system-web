@@ -209,6 +209,7 @@ function citizenPage(token) {
       h("div", {class: "stack", style: {gap: "8px"}}, h("h3", {text: t("search.examples")}), examples),
       h("p", {class: "small muted", text: t("area.stats", {current: num(area.current_parcels), crawled: num(area.crawled_parcels),
         officers: num(area.officers)})})));
+  casesCard(area.au2).then(node => { if (token === routeToken) view.append(node); }).catch(() => {});
 }
 
 function detailPairs(d, company) {
@@ -386,6 +387,51 @@ function sourcesCard(p) {
   return card(t("section.sources"), h("ul", {class: "list"}, items.map(i => h("li", {text: i}))));
 }
 
+// ------------------------------------------------------------------------------------------- cases
+function caseText(r) {
+  return t("cases.realloc", {x: r.x_id, till: dateText(r.x_till), gap: num(Math.max(0, r.gap_days)), y: r.y_id, type: r.y_type || ""});
+}
+function refusalText(r) {
+  return t("cases.refusal", {parcel: r.parcel_id, type: r.app_type || "", status: r.app_status || "", date: dateText(r.app_status_date)});
+}
+function criteriaBlock() {
+  return h("details", null, h("summary", {class: "small", style: {cursor: "pointer", fontWeight: 500}, text: t("cases.criteria")}),
+    h("ol", {class: "small", style: {margin: "8px 0", paddingLeft: "20px"}}, ["c1", "c2", "c3", "c4"].map(k => h("li", {text: t("cases." + k)}))),
+    h("p", {class: "small muted", text: t("cases.limits")}));
+}
+function caseRow(r) {
+  const href = r.lat != null ? `#/point/${r.lat},${r.lon}` : "#/parcel/" + (r.y_id || r.parcel_id);
+  return h("li", null,
+    h("span", null,
+      h("a", {href, style: {fontWeight: 500}}, r.y_id ? caseText(r) : refusalText(r)),
+      r.officer ? h("span", {class: "muted", text: " · " + t("cases.officerLabel", {name: r.officer})}) : null,
+      " ", r.officer_overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null,
+      r.grant_kind ? [" ", h("span", {class: "badge plain", text: t(r.grant_kind === "new_grant" ? "cases.newGrant" : "cases.privatise")})] : null));
+}
+async function casesCard(au2) {
+  const data = await api("/api/tool/cases?au2=" + au2);
+  const rows = [...data.reallocations].sort((a, b) => (b.officer_overlap - a.officer_overlap) ||
+    ((a.grant_kind === "new_grant" ? 0 : 1) - (b.grant_kind === "new_grant" ? 0 : 1)) || String(b.y_from).localeCompare(String(a.y_from)));
+  const list = h("ul", {class: "list"});
+  const show = n => list.replaceChildren(...rows.slice(0, n).map(caseRow));
+  show(8);
+  const more = rows.length > 8 ? h("button", {class: "btn text", type: "button", onclick: e => { show(rows.length); e.target.remove(); }},
+    t("cases.showAll", {n: num(rows.length)})) : null;
+  const officers = data.officers.filter(o => o.overlap || o.total >= 3).slice(0, 6);
+  return h("section", {class: "card stack", style: {marginTop: "16px", gap: "12px"}},
+    h("h2", {text: t("cases.title")}), h("p", {class: "small muted", text: t("cases.text")}),
+    officers.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.officers")}),
+      h("ul", {class: "list"}, officers.map(o => h("li", null,
+        h("span", null, h("a", {href: `#/officer/${au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name), " ",
+          o.overlap ? h("span", {class: "badge warn", text: t("cases.overlap")}) : null),
+        h("span", {class: "small muted", text: t("cases.officerLine", {grants: num(o.new_grant), privatise: num(o.privatise), refusals: num(o.refusals)})}))))) : null,
+    rows.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.reallocTitle")}), list, more)
+      : h("p", {class: "small muted", text: t("cases.none")}),
+    data.refusals.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: t("cases.refusals")}),
+      h("ul", {class: "list"}, data.refusals.map(caseRow))) : null,
+    criteriaBlock());
+}
+
 // ------------------------------------------------------------------------------------------- point
 let session = null;   // {phone, pin}, kept in memory only for this tab
 function parseCoordinate(text) {
@@ -471,13 +517,23 @@ async function pointPage(token, text) {
   h("div", {class: "field"}, h("label", {for: "save-pin", text: t("save.pin")}), pin),
   h("div", {class: "field"}, h("label", {for: "save-label", text: t("save.label")}), label), saveBtn, saveOut,
   h("p", {class: "small muted", text: t("save.privacy")}));
+  let why = null;
+  if (p.au2) {
+    try {
+      const cs = await api("/api/tool/cases?au2=" + p.au2);
+      const ids = new Set([...p.inside, ...p.near.filter(r => r.distance_m <= 30)].map(r => r.parcel_id));
+      const hits = [...cs.reallocations.filter(r => ids.has(r.x_id) || ids.has(r.y_id)), ...cs.refusals.filter(r => ids.has(r.parcel_id))];
+      if (hits.length) why = h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
+        h("h2", {text: t("cases.why")}), h("ul", {class: "list"}, hits.map(caseRow)), criteriaBlock());
+    } catch { /* the explanation is optional */ }
+  }
   const save = card(t("save.title"), h("p", {class: "small muted", style: {marginBottom: "16px"}, text: t("save.text")}), saveForm);
   if (!paint(token, back("#/citizen"),
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("point.title", {lat: c.lat, lon: c.lon})}), h("p", {text: [p.place, p.province].filter(Boolean).join(", ")}))),
     p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("point.notPilot")}),
     h("div", {class: "split"},
-      h("div", {class: "stack"}, h("section", {class: "card"}, mapBox), inside, history, near),
+      h("div", {class: "stack"}, why, h("section", {class: "card"}, mapBox), inside, history, near),
       h("div", {class: "stack"}, compare, save)))) return;
   const map = baseMap(mapBox);
   map.setView([c.lat, c.lon], 17);
