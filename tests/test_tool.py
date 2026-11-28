@@ -162,7 +162,9 @@ def test_saved_points_with_phone_and_pin(client, tmp_path, monkeypatch):
     assert status == 200 and data["created"] and data["points"][0]["label"] == "Миний газар"
     assert "99112233" not in (tmp_path / "watch.sqlite").read_bytes().decode("latin-1")    # phone never stored
     assert _post(client, "/api/tool/watch/save", {"phone": "123", "pin": "1234", "lat": 47.9, "lon": 106.9})[0] == 400
-    status, data2 = _post(client, "/api/tool/watch/save", {"phone": "88001122", "lat": 47.9, "lon": 106.9})   # no PIN -> 0000
+    assert _post(client, "/api/tool/watch/save", {"phone": "88001133", "lat": 47.9, "lon": 106.9})[0] == 400   # date required
+    status, data2 = _post(client, "/api/tool/watch/save", {"phone": "88001122", "lat": 47.9, "lon": 106.9,
+                                                           "applied_on": "2026-01-05"})   # no PIN -> 0000
     assert status == 200 and _post(client, "/api/tool/watch/list", {"phone": "88001122", "pin": "0000"})[1]["known"]
     for _ in range(5):
         assert _post(client, "/api/tool/watch/list", {"phone": "99112233", "pin": "0000"})[0] == 401
@@ -188,3 +190,9 @@ def test_cases_endpoint(client, pilot):
     assert set(data) >= {"reallocations", "refusals", "officers", "criteria"}
     assert data["criteria"]["same_place_m"] == 10 and data["criteria"]["gap_days"] == [-30, 730]
     assert client.json("/api/tool/cases?au2=01102", 400)["error_key"] == "error.place"
+
+
+def test_violations_numbered_one_to_twelve(client, pilot):
+    data = client.json("/api/tool/cases?au2=01101")
+    assert [v["n"] for v in data["violations"]] == list(range(1, 13))
+    assert all({"key", "count", "officers", "rows"} <= set(v) for v in data["violations"])

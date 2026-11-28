@@ -144,7 +144,9 @@ class Handler(BaseHTTPRequestHandler):
                 lat, lon = _coordinate(body.get("lat"), body.get("lon"))
                 with D.connect() as db:
                     snap = T.point(db, lat, lon)["snapshot"]
-                W.save_point(key, lat, lon, body.get("label"), body.get("applied_on") or None, snap)
+                if not body.get("applied_on"):
+                    raise W.BadInput("date")
+                W.save_point(key, lat, lon, body.get("label"), body.get("applied_on"), snap)
             elif not W.known(key):
                 return self.reply(200, {"known": False, "points": [], "storage": W.storage()}, cache=private)
             elif action in ("seen", "delete"):
@@ -162,7 +164,8 @@ class Handler(BaseHTTPRequestHandler):
                     now = T.point(db, saved["lat"], saved["lon"])
                     listed.append({k: saved[k] for k in ("id", "lat", "lon", "label", "applied_on", "created_at", "seen_at")}
                                   | {"place": now["place"], "parcels": len(now["inside"]),
-                                     "changes": W.changes(saved["snapshot"], now["snapshot"])})
+                                     "changes": W.changes(saved["snapshot"], now["snapshot"]),
+                                     "after": T.events_after(now, saved.get("applied_on"))})
             return self.reply(200, {"known": True, "created": created, "points": listed, "storage": W.storage()},
                               cache=private)
         except (W.BadInput, ValueError, TypeError) as error:

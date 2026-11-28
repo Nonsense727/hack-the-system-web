@@ -204,14 +204,15 @@ function citizenPage(token) {
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("nav.citizen")}), h("p", {text: t("home.citizen.text")})),
       h("a", {class: "btn outlined", href: "#/mine"}, t("search.mine"))),
-    featuredCard(area.au2),
     h("section", {class: "card stack", style: {marginBottom: "16px"}}, coordForm, coordProblem,
       h("p", {class: "small muted", text: t("search.coordHint")})),
     h("section", {class: "card stack"}, h("h2", {text: t("search.byNumber")}), areaSwitch(() => route()), form, problem,
       h("div", {class: "stack", style: {gap: "8px"}}, h("h3", {text: t("search.examples")}), examples),
       h("p", {class: "small muted", text: t("area.stats", {current: num(area.current_parcels), crawled: num(area.crawled_parcels),
         officers: num(area.officers)})})));
-  casesCard(area.au2).then(node => { if (token === routeToken) view.append(node); }).catch(() => {});
+  violationsSection(area.au2).then(node => {
+    if (token === routeToken) view.insertBefore(node, view.children[1] || null);
+  }).catch(() => {});
 }
 
 function detailPairs(d, company) {
@@ -295,11 +296,33 @@ async function parcelPage(token, pid) {
         s.description ? h("span", {class: "muted", text: " · " + s.description}) : null),
       h("span", {class: "small muted num", text: s.period === "all" ? "" : s.period})))) : h("p", {class: "muted small", text: t("signals.none")}),
     h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("signals.note")}));
-  const left = h("div", {class: "stack"}, land, historyCard(p));
-  const right = h("div", {class: "stack"}, application, officer, signals, nextStepCard(p), sourcesCard(p));
+  const coords = p.lat != null ? `${Number(p.lat).toFixed(6)}, ${Number(p.lon).toFixed(6)}` : null;
+  const owner = d ? (d.owner_is_entity ? (d.company || t("value.entity")) : (d.owner_is_entity === false ? t("value.citizen") : null)) : null;
+  const refusedEvent = (p.events || []).find(e => e.relation === "self" && e.status_class === "refused");
+  const keyInfo = card(t("key.title"), kv([
+    [t("key.coords"), coords ? h("a", {href: `#/point/${p.lat},${p.lon}`, class: "num"}, coords) : null],
+    [t("key.owner"), owner],
+    [t("key.app"), d?.app_registered ? `${dateText(d.app_registered)}${d.app_no ? " · №" + d.app_no : ""}${d.app_type ? " · " + d.app_type : ""}` : null],
+    [t("key.status"), d?.app_status ? h("span", null, statusBadge(d.status_class), " ", d.app_status, d.app_status_date ? ` (${dateText(d.app_status_date)})` : "") : null],
+    [t("key.decision"), d?.decision_date ? `${dateText(d.decision_date)}${d.decision_no ? " · №" + d.decision_no : ""}${d.officer ? " · " + d.officer : ""}` : null],
+    [t("key.registered"), cad.valid_from ? dateText(cad.valid_from) : null],
+    [t("key.ended"), cad.valid_till ? dateText(cad.valid_till) : null],
+  ]), refusedEvent ? h("p", {class: "note warn", style: {marginTop: "8px"}, text: `${t("event.refused")}: ${refusedEvent.date}`}) : null);
+  const why = (p.violations || []).length ? h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
+    h("h2", {text: t("v.why")}),
+    h("ul", {class: "list"}, p.violations.map(v => h("li", {style: {display: "block"}},
+      h("div", null, h("span", {class: "badge warn", text: t("v.label", {n: v.n})}), " ", h("strong", {text: t(`v${v.n}.name`)})),
+      h("div", {class: "small", text: vRowText(v)}), h("div", {class: "small muted", text: vWhy(v.n, v.median_days)})))),
+    h("p", {class: "small muted", text: t("v.note")})) : null;
+  const later = (p.history?.after || []).concat(p.history?.same_place || []).filter(r => r.valid_from && (!cad.valid_from || r.valid_from > cad.valid_from))[0];
+  const letterCtx = {parcel: pid, place: [p.place, p.province].filter(Boolean).join(", "), coords, appNo: d?.app_no,
+    appDate: d?.app_registered ? dateText(d.app_registered) : null, status: d?.app_status, decisionNo: d?.decision_no,
+    decisionDate: d?.decision_date ? dateText(d.decision_date) : null, later: later?.parcel_id, laterDate: later ? dateText(later.valid_from) : null};
+  const left = h("div", {class: "stack"}, why, land, historyCard(p));
+  const right = h("div", {class: "stack"}, keyInfo, application, officer, signals, lettersCard(letterCtx), sourcesCard(p));
   if (!paint(token, back("#/citizen"),
     h("section", {class: "page-head"},
-      h("div", null, h("h1", {text: t("parcel.title", {id: pid})}), h("p", {text: [p.place, p.province].filter(Boolean).join(", ")})),
+      h("div", null, h("h1", {text: t("parcel.title", {id: pid})}), h("p", {text: [p.place, p.province, coords].filter(Boolean).join(", ")})),
       badges),
     p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("parcel.notPilot")}),
     h("div", {class: "split"}, left, right))) return;
@@ -349,12 +372,14 @@ function historyCard(p) {
   const group = (title, rows) => rows && rows.length ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: title}),
     h("ul", {class: "list"}, rows.map(r => h("li", null, link(r), h("span", {class: "small muted", text: describe(r)}))))) : null;
   const events = (p.events || []).map(e => {
-    const title = t("event." + e.kind);
+    const title = e.kind === "status" && e.status_class === "refused" ? t("event.refused") : t("event." + e.kind);
+    const who = e.relation && e.relation !== "self" ? h("a", {href: "#/parcel/" + e.parcel_id, class: "small"}, `${t("rel." + e.relation)} ${e.parcel_id}`) : null;
     const extra = e.kind === "decision" ? [e.number ? "№" + e.number : null, e.text].filter(Boolean).join(" · ")
       : e.kind === "application" ? [e.text, e.number].filter(Boolean).join(" · ")
       : e.kind === "registered" && e.bulk ? t("badge.bulk") : e.text || "";
-    return h("li", {class: e.kind === "signal" ? "signal" : (["decision", "registered"].includes(e.kind) ? "key" : "")},
-      h("span", {class: "when", text: e.date}), h("strong", {text: title}), extra ? h("span", {class: "muted", text: " · " + extra}) : null);
+    return h("li", {class: e.status_class === "refused" ? "refused" : e.kind === "signal" ? "signal" : (["decision", "registered"].includes(e.kind) ? "key" : "")},
+      h("span", {class: "when", text: e.date}), h("strong", {text: title}), extra ? h("span", {class: "muted", text: " · " + extra}) : null,
+      who ? [" · ", who] : null);
   });
   const any = history.before.length || history.after.length || history.same_place.length;
   return card(t("section.history"),
@@ -387,6 +412,92 @@ function sourcesCard(p) {
   if (p.officer?.hom?.available) items.push(t("source.hom"));
   items.push(t("source.bundle", {date: dateText(AREAS.generated_at)}));
   return card(t("section.sources"), h("ul", {class: "list"}, items.map(i => h("li", {text: i}))));
+}
+
+// ------------------------------------------------------------------------------------------- violations 1–12
+function vRowText(v) {
+  return t(`v${v.n}.row`, {app: dateText(v.app_registered || v.y_app), decision: dateText(v.decision_date || v.y_decision),
+    days: num(v.days_decision_after_app), status: v.app_status || "", waiting: num(v.waiting_days), related: v.related || v.x_id || "",
+    xtill: dateText(v.x_till), parcel: v.parcel_id, yfrom: dateText(v.y_from), area: num(v.area_m2), limit: num(v.limit),
+    dayn: num(v.day_n), fast: num(v.day_fast), slow: num(v.day_slow), statusdate: dateText(v.app_status_date),
+    election: v.election ? `${t("election." + v.election.type)} ${v.election.date}` : ""});
+}
+function vWhy(n, median) { return t(`v${n}.why`, {median: num(median)}); }
+function officerLink(au2, name) { return name ? h("a", {href: `#/officer/${au2}/${encodeURIComponent(name)}`}, name) : ""; }
+function pointLink(r) {
+  return r.lat != null ? h("a", {href: `#/point/${r.lat},${r.lon}`, class: "num small"}, `${Number(r.lat).toFixed(6)}, ${Number(r.lon).toFixed(6)}`) : "";
+}
+function violationTable(rows, au2, withNumber) {
+  return h("div", {class: "table-wrap"}, h("table", null,
+    h("thead", null, h("tr", null, withNumber ? h("th", {text: t("v.colName")}) : null, h("th", {text: t("v.colParcel")}),
+      h("th", {text: t("v.colPoint")}), h("th", {text: t("v.colDetail")}), h("th", {text: t("v.colOfficer")}))),
+    h("tbody", null, rows.map(r => h("tr", null,
+      withNumber ? h("td", {"data-tip": vWhy(r.n, r.median_days)}, h("span", {class: "badge plain", text: t("v.label", {n: r.n})}), " ", t(`v${r.n}.name`)) : null,
+      h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num"}, r.parcel_id)),
+      h("td", null, pointLink(r)), h("td", {class: "small", text: vRowText(r)}), h("td", {class: "small"}, officerLink(au2, r.officer)))))));
+}
+async function violationsSection(au2) {
+  const areas = AREAS.areas;
+  const all = await Promise.all(areas.map(a => api("/api/tool/cases?au2=" + a.au2).catch(() => null)));
+  const byArea = Object.fromEntries(areas.map((a, i) => [a.au2, all[i]]));
+  const detail = h("div", {class: "stack", style: {gap: "8px"}});
+  const showDetail = n => {
+    const data = byArea[au2];
+    const v = data && data.violations.find(x => x.n === n);
+    const rows = v ? v.rows.map(r => ({...r, n})) : [];
+    const box = h("div");
+    const render = k => box.replaceChildren(violationTable(rows.slice(0, k), au2, false),
+      rows.length > k ? h("button", {class: "btn text", type: "button", onclick: () => render(rows.length)}, t("v.more", {n: num(rows.length - k)})) : "");
+    render(15);
+    detail.replaceChildren(h("h3", {text: t("v.listTitle", {n, name: t(`v${n}.name`), area: areaInfo(au2).name})}),
+      h("p", {class: "small muted", text: vWhy(n, (rows.find(r => r.median_days) || {}).median_days)}),
+      rows.length ? box : h("p", {class: "small muted", text: t("v.none")}));
+    detail.scrollIntoView({behavior: "smooth", block: "nearest"});
+  };
+  const summary = h("table", null,
+    h("thead", null, h("tr", null, h("th", {text: t("v.colN")}), h("th", {text: t("v.colName")}),
+      areas.map(a => h("th", {class: "num", text: a.name})), h("th", {text: t("v.colOfficers")}))),
+    h("tbody", null, Array.from({length: 12}, (_, i) => i + 1).map(n => {
+      const per = areas.map(a => (byArea[a.au2]?.violations || []).find(v => v.n === n));
+      const officers = areas.flatMap((a, i) => (per[i]?.officers || []).slice(0, 3).map(o => ({...o, au2: a.au2})))
+        .sort((x, y) => y.count - x.count).slice(0, 4);
+      return h("tr", {style: {cursor: "pointer"}, onclick: () => showDetail(n)},
+        h("td", {class: "num", text: String(n)}),
+        h("td", {"data-tip": vWhy(n, null)}, h("strong", {text: t(`v${n}.name`)})),
+        per.map(v => h("td", {class: "num", style: {fontWeight: 500}, text: v ? num(v.count) : "—"})),
+        h("td", {class: "small"}, officers.map((o, i) => [i ? ", " : "", h("a", {href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`,
+          onclick: e => e.stopPropagation()}, o.name), ` (${num(o.count)})`])));
+    })));
+  return h("section", {class: "card stack", style: {gap: "12px", marginBottom: "16px"}},
+    h("h2", {text: t("v.title")}), h("p", {class: "small muted", text: t("v.text")}),
+    h("div", {class: "table-wrap"}, summary), detail, h("p", {class: "small muted", text: t("v.note")}));
+}
+
+// ------------------------------------------------------------------------------------------- letters
+function letterText(type, ctx) {
+  const blank = t("letter.blank");
+  const v = x => (x == null || x === "" ? blank : x);
+  return t("letter.head", {recipient: t("letter.recipient"), blank, title: t(`letter.${type}.name`).toUpperCase()}) +
+    t("letter.facts", {parcel: v(ctx.parcel), place: v(ctx.place), coords: v(ctx.coords), app: v(ctx.appNo), appdate: v(ctx.appDate), status: v(ctx.status)}) +
+    "\n" + t(`letter.${type}.body`, {blank, appdate: v(ctx.appDate), later: v(ctx.later), laterdate: v(ctx.laterDate),
+      decision: ctx.decisionNo ? t("letter.decisionCopy", {no: ctx.decisionNo, date: v(ctx.decisionDate)}) : t("letter.decisionNone")}) +
+    t("letter.sign", {blank});
+}
+function downloadLetter(type, ctx) {
+  const esc = l => l.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const html = '<html><head><meta charset="utf-8"></head><body style="font-family:\'Times New Roman\';font-size:12pt">' +
+    letterText(type, ctx).split("\n").map(l => `<p style="margin:0 0 6pt">${esc(l) || "&nbsp;"}</p>`).join("") + "</body></html>";
+  const link = h("a", {href: URL.createObjectURL(new Blob(["\ufeff" + html], {type: "application/msword"})),
+    download: `gazar-${type}-${ctx.parcel || "tseg"}.doc`});
+  document.body.append(link);
+  link.click();
+  setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+}
+function lettersCard(ctx, types = ["clarify", "info", "access", "later", "complaint", "delay"]) {
+  return card(t("letters.title"), h("p", {class: "small muted", style: {marginBottom: "8px"}, text: t("letters.text")}),
+    h("ul", {class: "list"}, types.map(type => h("li", null,
+      h("span", null, h("strong", {text: t(`letter.${type}.name`)}), h("span", {class: "small muted", text: " · " + t(`letter.${type}.law`)})),
+      h("button", {class: "btn tonal", type: "button", onclick: () => downloadLetter(type, ctx)}, svgIcon(ICON.download), t("letters.download"))))));
 }
 
 // ------------------------------------------------------------------------------------------- cases
@@ -595,14 +706,17 @@ async function pointPage(token, text) {
   const phone = h("input", {id: "save-phone", inputmode: "tel", autocomplete: "tel", value: session?.phone || ""});
   const pin = h("input", {id: "save-pin", type: "password", inputmode: "numeric", autocomplete: "off", maxlength: "6", value: session?.pin || "0000"});
   const label = h("input", {id: "save-label", maxlength: "60"});
+  const applied = h("input", {id: "save-applied", type: "date", required: true, max: new Date().toISOString().slice(0, 10)});
+  dateInput.addEventListener("change", () => { if (!applied.value) applied.value = dateInput.value; });
   const saveOut = h("div");
   const saveBtn = h("button", {class: "btn filled", type: "submit"}, t("save.button"));
   const saveForm = h("form", {class: "stack", onsubmit: async event => {
     event.preventDefault();
+    if (!applied.value) { saveOut.replaceChildren(h("p", {class: "note warn", text: t("save.appliedRequired")})); return; }
     saveBtn.disabled = true;
     try {
       const data = await post("/api/tool/watch/save", {phone: phone.value, pin: pin.value, lat: c.lat, lon: c.lon,
-        label: label.value, applied_on: dateInput.value || null});
+        label: label.value, applied_on: applied.value});
       session = {phone: phone.value, pin: pin.value};
       saveOut.replaceChildren(h("p", {class: "note"}, t("save.done"), " ", h("a", {href: "#/mine"}, t("search.mine")),
         data.storage === "temporary" ? h("span", {text: " " + t("save.temporary")}) : null));
@@ -611,6 +725,7 @@ async function pointPage(token, text) {
     } finally { saveBtn.disabled = false; }
   }}, h("div", {class: "field"}, h("label", {for: "save-phone", text: t("save.phone")}), phone),
   h("div", {class: "field"}, h("label", {for: "save-pin", text: t("save.pin")}), pin),
+  h("div", {class: "field"}, h("label", {for: "save-applied", text: t("save.applied")}), applied),
   h("div", {class: "field"}, h("label", {for: "save-label", text: t("save.label")}), label), saveBtn, saveOut,
   h("p", {class: "small muted", text: t("save.privacy")}));
   let why = null;
@@ -618,12 +733,10 @@ async function pointPage(token, text) {
     try {
       const cs = await api("/api/tool/cases?au2=" + p.au2);
       const ids = new Set([...p.inside, ...p.near.filter(r => r.distance_m <= 30)].map(r => r.parcel_id));
-      const hits = [...cs.reallocations.filter(r => ids.has(r.x_id) || ids.has(r.y_id)).map(caseRow),
-        ...cs.refusals.filter(r => ids.has(r.parcel_id)).map(caseRow),
-        ...Object.entries(cs.groups || {}).flatMap(([g, rows]) => rows.filter(r => ids.has(r.parcel_id))
-          .map(r => h("li", null, h("span", {class: "badge plain", text: t("g7." + g)}), " ", groupRow(g, r).firstChild)))];
+      const hits = (cs.violations || []).flatMap(v => v.rows.filter(r => ids.has(r.parcel_id) || ids.has(r.related))
+        .map(r => ({...r, n: v.n})));
       if (hits.length) why = h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
-        h("h2", {text: t("cases.why")}), h("ul", {class: "list"}, hits), criteriaBlock());
+        h("h2", {text: t("v.why")}), violationTable(hits, p.au2, true), h("p", {class: "small muted", text: t("v.note")}));
     } catch { /* the explanation is optional */ }
   }
   const save = card(t("save.title"), h("p", {class: "small muted", style: {marginBottom: "16px"}, text: t("save.text")}), saveForm);
@@ -633,7 +746,8 @@ async function pointPage(token, text) {
     p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("point.notPilot")}),
     h("div", {class: "split"},
       h("div", {class: "stack"}, why, h("section", {class: "card"}, mapBox), inside, history, near),
-      h("div", {class: "stack"}, compare, save)))) return;
+      h("div", {class: "stack"}, compare, save, lettersCard({coords: `${c.lat}, ${c.lon}`, place: [p.place, p.province].filter(Boolean).join(", "),
+        parcel: (p.inside.find(r => r.is_current !== false) || {}).parcel_id}))))) return;
   const map = baseMap(mapBox);
   map.setView([c.lat, c.lon], 17);
   const shapes = L.featureGroup().addTo(map);
@@ -671,6 +785,17 @@ function minePage(token) {
           pt.applied_on ? t("compare.label") + ": " + pt.applied_on : null].filter(Boolean).join(" · ")}),
         pt.changes.length ? h("ul", {class: "list"}, pt.changes.map(ch => h("li", null,
           h("a", {href: "#/parcel/" + ch.parcel_id}, changeText(ch))))) : null,
+        pt.applied_on ? h("div", {class: "stack", style: {gap: "4px"}}, h("h3", {text: `${t("mine.after")} (${pt.applied_on})`}),
+          (pt.after || []).length ? h("ol", {class: "timeline"}, pt.after.map(e => h("li", {class: ["decision", "registered"].includes(e.kind) ? "key" : ""},
+            h("span", {class: "when", text: e.date}), h("strong", {text: t("event." + e.kind)}), " · ",
+            h("a", {href: "#/parcel/" + e.parcel_id}, e.parcel_id), e.app_type ? h("span", {class: "muted", text: " · " + e.app_type}) : null,
+            e.officer ? h("span", {class: "muted", text: " · " + e.officer}) : null))) : h("p", {class: "small muted", text: t("mine.afterNone")})) : null,
+        (pt.after || []).some(e => e.kind === "registered" || e.kind === "decision") ? h("div", {class: "note warn"},
+          h("span", {text: t("mine.laterGrant") + " "}),
+          h("button", {class: "btn text", type: "button", onclick: () => {
+            const later = pt.after.find(e => e.kind === "registered" || e.kind === "decision");
+            downloadLetter("later", {coords: `${pt.lat}, ${pt.lon}`, place: pt.place, appDate: pt.applied_on, later: later.parcel_id, laterDate: later.date});
+          }}, svgIcon(ICON.download), t("letter.later.name"))) : null,
         h("div", {class: "search-row"},
           h("a", {class: "btn tonal", href: `#/point/${pt.lat},${pt.lon}`}, t("point.open")),
           pt.changes.length ? h("button", {class: "btn text", type: "button", onclick: () => act("seen")}, t("mine.seen")) : null,
@@ -747,6 +872,10 @@ async function officerPage(token, au2, name) {
         card(t("op.companies"), o.companies.length ? h("ul", {class: "list"}, o.companies.map(c => h("li", null, h("span", {text: c.name}),
           h("span", {class: "num muted", text: num(c.parcels)})))) : h("p", {class: "small muted", text: t("value.missing")})),
         card(t("section.officer"), homBlock(o.hom, false)))));
+  if (token === routeToken) view.insertBefore(card(t("v.officerTitle"),
+    (o.violations || []).length ? [violationTable(o.violations, au2, true),
+      h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("v.note")})] : h("p", {class: "small muted", text: t("v.officerNone")})),
+  view.querySelector(".split"));
 }
 
 // ------------------------------------------------------------------------------------------- journalist
