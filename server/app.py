@@ -125,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
             if not B.AU2.fullmatch(code):
                 return self.dashboard_error(400, "error.place")
             return self.snapshot(f"officers-{code}", lambda: _with(B.officers, code))
+        if route == "auctions":
+            code = one("au2")
+            if not B.AU2.fullmatch(code):
+                return self.dashboard_error(400, "error.place")
+            return self.snapshot(f"auctions-{code}", lambda: _with(B.auctions, code))
         if route not in DASHBOARD:
             return self.dashboard_error(404, "error.page")
         period, code = one("period"), one("au2")

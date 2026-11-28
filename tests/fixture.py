@@ -35,7 +35,8 @@ def j(value):
 
 def rows() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {k: [] for k in ("places", "risk", "explanations", "stability", "alerts", "alerts_live",
-                                                  "checks", "signals", "flags", "cells", "officers")}
+                                                  "checks", "signals", "flags", "cells", "officers",
+                                                  "auctions", "auction_pairs")}
     for code, au1, au1_name, name, *_ in PLACES:
         out["places"].append({"au2": code, "au1": au1, "au1_name": au1_name, "au2_name": name})
     for rank, (code, au1, au1_name, name, lon, lat) in enumerate(PLACES):
@@ -115,6 +116,22 @@ def rows() -> dict[str, list[dict]]:
                                 "flag_signals": '{"S1": 3}', "entity_parcels": 5, "licence_holder_parcels": 2,
                                 "contractor_parcels": 1, "risky_company_parcels": risky, "companies": companies,
                                 "first_decision": "2024-01-02", "last_decision": "2026-06-01", "parcel_ids": '["10001"]'})
+    # auctions: 04101 has a companion pair (#500 always beats #501) and lone participants; 01101 is ordinary
+    auction_rows = [("04101", 2026, 2, 2, 500, 501), ("04101", 2026, 2, 2, 500, 501), ("04101", 2026, 2, 2, 500, 501),
+                    ("04101", 2026, 1, 1, 600, None), ("04101", 2025, 3, 3, 700, None)]
+    auction_rows += [("01101", 2026, 4, 4, 800 + i, None) for i in range(6)] + [("01101", 2026, 1, 1, 900, None)]
+    for i, (au2, year, part, bidders, winner, companion) in enumerate(auction_rows):
+        out["auctions"].append({"auction_id": 1000 + i, "code": f"{year}-{i:05d}", "au2": au2, "year": str(year),
+                                "start_date": f"{year}-05-{i % 27 + 1:02d} 10:00", "end_date": f"{year}-05-{i % 27 + 1:02d} 15:00",
+                                "land_type": "Газар өмчлөх", "landuse_code": "3401", "area_m2": 400.0,
+                                "is_reauction": False, "start_price": 320000.0, "final_bid": 420000.0, "uplift": 1.3125,
+                                "participants": part, "n_bidders": bidders, "n_bids": bidders * 2, "winner_entity": winner,
+                                "bids_fetched": True, "single_participant": part == 1, "ghost_bidders": False,
+                                "cover_bidder": companion is not None, "companion_entity": companion})
+    out["auction_pairs"].append({"winner_entity": 500, "companion_entity": 501, "together": 8, "winner_wins": 8,
+                                 "cover_auctions": 3, "soums": 1, "au2_list": '["04101"]', "first_year": "2026",
+                                 "last_year": "2026", "start_value_mnt": 960000.0, "final_value_mnt": 1260000.0,
+                                 "median_uplift": 1.3125, "id_gap": 1, "auction_codes": '["2026-00000"]'})
     return out
 
 
