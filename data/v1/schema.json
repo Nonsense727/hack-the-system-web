@@ -827,6 +827,198 @@
      "description": "JSON example parcel ids"
     }
    ]
+  },
+  "auctions": {
+   "file": "auctions.parquet",
+   "description": "Ended land-exchange auctions from MLE.MN (Газрын цахим бирж) with the S18 competition flags. Bidders appear only as the site's numeric entity number (as published; never resolved to a person or company).",
+   "columns": [
+    {
+     "name": "auction_id",
+     "type": "BIGINT",
+     "description": "MLE auction id"
+    },
+    {
+     "name": "code",
+     "type": "VARCHAR",
+     "description": "Auction code as published (e.g. 2026-00764)"
+    },
+    {
+     "name": "au2",
+     "type": "VARCHAR",
+     "description": "5-digit soum/district code ('0' + aimag 2 digits + soum 2 digits); join key to places"
+    },
+    {
+     "name": "year",
+     "type": "VARCHAR",
+     "description": "Year of the auction start date"
+    },
+    {
+     "name": "start_date",
+     "type": "VARCHAR",
+     "description": "Auction start (Ulaanbaatar time, YYYY-MM-DD HH:MM)"
+    },
+    {
+     "name": "end_date",
+     "type": "VARCHAR",
+     "description": "Auction end (Ulaanbaatar time)"
+    },
+    {
+     "name": "land_type",
+     "type": "VARCHAR",
+     "description": "Right sold (Mongolian, as published)"
+    },
+    {
+     "name": "landuse_code",
+     "type": "VARCHAR",
+     "description": "Land use code"
+    },
+    {
+     "name": "area_m2",
+     "type": "DOUBLE",
+     "description": "Area (m²)"
+    },
+    {
+     "name": "is_reauction",
+     "type": "BOOLEAN",
+     "description": "True if this is a re-auction"
+    },
+    {
+     "name": "start_price",
+     "type": "DOUBLE",
+     "description": "Start price (₮)"
+    },
+    {
+     "name": "final_bid",
+     "type": "DOUBLE",
+     "description": "Highest bid (₮), null if no bids were fetched"
+    },
+    {
+     "name": "uplift",
+     "type": "DOUBLE",
+     "description": "final_bid / start_price"
+    },
+    {
+     "name": "participants",
+     "type": "BIGINT",
+     "description": "Registered participants (as published)"
+    },
+    {
+     "name": "n_bidders",
+     "type": "BIGINT",
+     "description": "Distinct entities that placed a bid"
+    },
+    {
+     "name": "n_bids",
+     "type": "BIGINT",
+     "description": "Number of bids"
+    },
+    {
+     "name": "winner_entity",
+     "type": "BIGINT",
+     "description": "Entity number of the highest bidder"
+    },
+    {
+     "name": "bids_fetched",
+     "type": "BOOLEAN",
+     "description": "True if the bid history was crawled"
+    },
+    {
+     "name": "single_participant",
+     "type": "BOOLEAN",
+     "description": "S18a: exactly one registered participant"
+    },
+    {
+     "name": "ghost_bidders",
+     "type": "BOOLEAN",
+     "description": "S18b: >= 2 registered but only one entity bid"
+    },
+    {
+     "name": "cover_bidder",
+     "type": "BOOLEAN",
+     "description": "S18c: won against a single rival who is an always-losing companion of the winner"
+    },
+    {
+     "name": "companion_entity",
+     "type": "BIGINT",
+     "description": "That companion's entity number (S18c) or null"
+    }
+   ]
+  },
+  "auction_pairs": {
+   "file": "auction_pairs.parquet",
+   "description": "Always-losing companions on MLE.MN: entity pairs that met in >= 5 auctions where one side won >= 90% and the other never won any auction (S18c). Entity numbers as published, never resolved.",
+   "columns": [
+    {
+     "name": "winner_entity",
+     "type": "BIGINT",
+     "description": "Entity number that wins"
+    },
+    {
+     "name": "companion_entity",
+     "type": "BIGINT",
+     "description": "Entity number that always loses"
+    },
+    {
+     "name": "together",
+     "type": "BIGINT",
+     "description": "Auctions where both placed bids"
+    },
+    {
+     "name": "winner_wins",
+     "type": "BIGINT",
+     "description": "Of those, won by the winner"
+    },
+    {
+     "name": "cover_auctions",
+     "type": "BIGINT",
+     "description": "Auctions where the companion was the only rival"
+    },
+    {
+     "name": "soums",
+     "type": "BIGINT",
+     "description": "Distinct soums of those"
+    },
+    {
+     "name": "au2_list",
+     "type": "VARCHAR",
+     "description": "JSON list of those soum codes"
+    },
+    {
+     "name": "first_year",
+     "type": "VARCHAR",
+     "description": "First year"
+    },
+    {
+     "name": "last_year",
+     "type": "VARCHAR",
+     "description": "Last year"
+    },
+    {
+     "name": "start_value_mnt",
+     "type": "DOUBLE",
+     "description": "Sum of start prices (₮)"
+    },
+    {
+     "name": "final_value_mnt",
+     "type": "DOUBLE",
+     "description": "Sum of winning bids (₮)"
+    },
+    {
+     "name": "median_uplift",
+     "type": "DOUBLE",
+     "description": "Median final/start price"
+    },
+    {
+     "name": "id_gap",
+     "type": "BIGINT",
+     "description": "Difference between the two entity numbers (1 = consecutive)"
+    },
+    {
+     "name": "auction_codes",
+     "type": "VARCHAR",
+     "description": "JSON list of auction codes (up to 30)"
+    }
+   ]
   }
  },
  "files": {
