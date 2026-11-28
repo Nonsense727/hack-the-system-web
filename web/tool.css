@@ -318,3 +318,16 @@ pre.request { white-space: pre-wrap; font: 13px/1.5 Roboto, system-ui, sans-seri
 .field .date-wrap + label, .field label + .date-wrap { }
 table.clickable tbody tr { cursor: pointer; }
 table.clickable tbody tr:hover, table.clickable tbody tr:focus-visible { background: var(--surface-container); }
+
+/* journalist dashboard (tool-charts.js) */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 4px 0 16px; }
+.kpis .stat { background: var(--surface-lowest); border: 1px solid var(--outline-variant); border-radius: var(--radius-l); padding: 14px 16px; }
+.kpis .stat strong { font-size: 26px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.chart-grid, .table-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
+.chart-card > h2 { margin-bottom: 2px; }
+.chart-card > p { margin-bottom: 8px; }
+.chart-box { width: 100%; }
+.section-title { margin: 28px 0 12px; font-size: var(--fs-l); line-height: 28px; }
+.table-grid .card { min-width: 0; }
+table.linked td { font-variant-numeric: tabular-nums; }
+table.linked tbody tr:hover { background: var(--surface-container); }
