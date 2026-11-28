@@ -186,5 +186,5 @@ def test_snapshot_changes():
 def test_cases_endpoint(client, pilot):
     data = client.json("/api/tool/cases?au2=01101")
     assert set(data) >= {"reallocations", "refusals", "officers", "criteria"}
-    assert data["criteria"] == {"same_place_m": 10, "gap_days": [-30, 730]}
+    assert data["criteria"]["same_place_m"] == 10 and data["criteria"]["gap_days"] == [-30, 730]
     assert client.json("/api/tool/cases?au2=01102", 400)["error_key"] == "error.place"

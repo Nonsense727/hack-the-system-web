@@ -389,14 +389,18 @@ function sourcesCard(p) {
 
 // ------------------------------------------------------------------------------------------- cases
 function caseText(r) {
-  return t("cases.realloc", {x: r.x_id, till: dateText(r.x_till), gap: num(Math.max(0, r.gap_days)), y: r.y_id, type: r.y_type || ""});
+  const main = r.x_kind === "refused"
+    ? t("cases.reallocRefused", {x: r.x_id, xtype: r.x_type || "", xdate: dateText(r.x_app || r.x_from), y: r.y_id, type: r.y_type || ""})
+    : t("cases.realloc", {x: r.x_id, till: dateText(r.x_till), gap: num(Math.max(0, r.gap_days)), y: r.y_id, type: r.y_type || ""});
+  const mark = approx => approx ? t("cases.approx") : "";
+  return main + " " + t("cases.dates", {a: mark(r.a_date_approx) + dateText(r.a_date), b: mark(r.b_date_approx) + dateText(r.b_date)});
 }
 function refusalText(r) {
   return t("cases.refusal", {parcel: r.parcel_id, type: r.app_type || "", status: r.app_status || "", date: dateText(r.app_status_date)});
 }
 function criteriaBlock() {
   return h("details", null, h("summary", {class: "small", style: {cursor: "pointer", fontWeight: 500}, text: t("cases.criteria")}),
-    h("ol", {class: "small", style: {margin: "8px 0", paddingLeft: "20px"}}, ["c1", "c2", "c3", "c4"].map(k => h("li", {text: t("cases." + k)}))),
+    h("ol", {class: "small", style: {margin: "8px 0", paddingLeft: "20px"}}, ["c1", "c2", "c3", "c5", "c4", "c6"].map(k => h("li", {text: t("cases." + k)}))),
     h("p", {class: "small muted", text: t("cases.limits")}));
 }
 function caseRow(r) {
