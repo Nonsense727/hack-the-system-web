@@ -152,7 +152,8 @@ const SIGNAL_GROUPS = [
 ];
 async function signalsPage(token) {
   await catalog();
-  const f = await api("/api/tool/findings");
+  // Own URL so a browser that cached the findings response from before this page existed still gets the catalog.
+  const f = await api("/api/tool/findings?v=signals");
   const byId = Object.fromEntries((f.signal_catalog || []).map(r => [r.signal_id, r]));
   const code = id => id.split("_")[0];
   const order = SIGNAL_GROUPS.flatMap(g => g[1]).filter(id => byId[id]);
