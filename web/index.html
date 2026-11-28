@@ -15,6 +15,7 @@
   <script defer src="/app.js"></script>
   <script defer src="/checks.js"></script>
   <script defer src="/officers.js"></script>
+  <script defer src="/auctions.js"></script>
   <script defer src="/network.js"></script>
   <script defer src="/alerts.js"></script>
   <script defer src="/cells.js"></script>
@@ -170,6 +171,13 @@
         <div class="title-line"><h3 id="officers-title">{{ui.officers.title}}</h3></div>
         <p class="minor">{{ui.officers.note}}</p>
         <div id="officer-rows"></div>
+      </section>
+      <section id="unit-auctions" class="unit-explanation" aria-labelledby="auctions-title" hidden>
+        <div class="title-line"><h3 id="auctions-title">{{ui.auctions.title}}</h3></div>
+        <p class="minor">{{ui.auctions.note}}</p>
+        <div id="auction-years" class="auction-scroll"></div>
+        <div id="auction-pairs"></div>
+        <div id="auction-rows"></div>
       </section>
       <div id="signals" aria-live="polite"></div>
     </section>

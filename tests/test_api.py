@@ -169,6 +169,20 @@ def test_missing_bundle_is_a_clear_503(monkeypatch, client):
     assert "make pull" in body["error"] and json.dumps(body)
 
 
+def test_auctions_panel(client):
+    data = client.json("/api/auctions?au2=04101")
+    assert [y["year"] for y in data["years"]] == ["2026", "2025"]
+    y = data["years"][0]
+    assert y["with_participants"] == 4 and y["single_participant"] == 1 and y["cover_bidder"] == 3 and y["won"] == 4
+    assert y["national"]["cover_share"] == 3 / 11 and y["national"]["single_share"] == 2 / 11
+    assert data["flagged_total"] == 4 and data["flagged"][0]["cover_bidder"] and data["flagged"][0]["companion_entity"] == 501
+    assert [(p["winner_entity"], p["companion_entity"]) for p in data["pairs"]] == [(500, 501)]
+    other = client.json("/api/auctions?au2=01101")
+    assert other["pairs"] == [] and other["flagged_total"] == 1
+    assert client.json("/api/auctions?au2=99999")["years"] == []
+    assert client.json("/api/auctions?au2=abc", 400)["error_key"] == "error.place"
+
+
 def test_officers_panel_highlights_unusual_values(client):
     data = client.json("/api/officers?au2=01101")
     names = [o["officer"] for o in data["officers"]]

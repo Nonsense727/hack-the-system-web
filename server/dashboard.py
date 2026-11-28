@@ -267,3 +267,48 @@ def officers(db, code) -> dict:
             if isinstance(value, float):
                 row[key] = clean_number(value)
     return {"au2": code, "peer_officers": len(peers), "officers": rows}
+
+
+AUCTION_LIST = 40
+
+
+def _records(result) -> list[dict]:
+    fields = [c[0] for c in result.description]
+    return [{k: clean_number(v) if isinstance(v, float) else v for k, v in zip(fields, row)} for row in result.fetchall()]
+
+
+def auctions(db, code) -> dict:
+    """Land-exchange (MLE.MN) auctions of one soum/district: competition per year next to the national
+    shares, the auctions flagged by S18 and the always-losing companion pairs that met here.
+    Bidders are the exchange's own entity numbers; they are never resolved."""
+    per_year = """
+        SELECT year, count(*) ended, count(*) FILTER (WHERE participants >= 1) with_participants,
+               count(*) FILTER (WHERE single_participant) single_participant,
+               count(*) FILTER (WHERE participants >= 2 AND n_bidders >= 1) multi_bid,
+               count(*) FILTER (WHERE ghost_bidders) ghost_bidders,
+               count(*) FILTER (WHERE winner_entity IS NOT NULL) won,
+               count(*) FILTER (WHERE cover_bidder) cover_bidder,
+               median(uplift) median_uplift, sum(start_price) FILTER (WHERE participants >= 1) start_value
+        FROM auctions {where} GROUP BY year ORDER BY year DESC"""
+    years = _records(db.execute(per_year.format(where="WHERE au2 = ?"), [code]))
+    national = {r["year"]: r for r in _records(db.execute(per_year.format(where="")))}
+    for row in years:
+        ref = national.get(row["year"]) or {}
+        row["national"] = {
+            "single_share": clean_number(ref["single_participant"] / ref["with_participants"]) if ref.get("with_participants") else None,
+            "ghost_share": clean_number(ref["ghost_bidders"] / ref["multi_bid"]) if ref.get("multi_bid") else None,
+            "cover_share": clean_number(ref["cover_bidder"] / ref["won"]) if ref.get("won") else None,
+            "median_uplift": ref.get("median_uplift")}
+    flagged_where = "au2 = ? AND (single_participant OR ghost_bidders OR cover_bidder)"
+    total = db.execute(f"SELECT count(*) FROM auctions WHERE {flagged_where}", [code]).fetchone()[0]
+    flagged = _records(db.execute(f"""
+        SELECT code, year, start_date, land_type, landuse_code, area_m2, start_price, final_bid, uplift, participants,
+               n_bidders, winner_entity, companion_entity, single_participant, ghost_bidders, cover_bidder
+        FROM auctions WHERE {flagged_where}
+        ORDER BY cover_bidder DESC, ghost_bidders DESC, start_date DESC LIMIT ?""", [code, AUCTION_LIST]))
+    pairs = _records(db.execute("""
+        SELECT winner_entity, companion_entity, together, winner_wins, cover_auctions, soums, first_year, last_year,
+               start_value_mnt, median_uplift, id_gap
+        FROM auction_pairs WHERE list_contains(CAST(au2_list AS JSON)::VARCHAR[], ?)
+        ORDER BY cover_auctions DESC, together DESC""", [code]))
+    return {"au2": code, "years": years, "flagged": flagged, "flagged_total": total, "pairs": pairs}

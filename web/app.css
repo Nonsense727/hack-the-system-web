@@ -240,3 +240,10 @@ small { font-size: 14px; }
 .officer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .officer-chip { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--edge); color: var(--ink); }
 .officer-chip.high { background: #8c392d; border-color: #8c392d; color: #fff; font-weight: 650; }
+.auction-scroll { overflow-x: auto; margin: 8px 0; }
+.auction-table { font-size: 13.5px; min-width: 460px; }
+.auction-table th, .auction-table td { padding: 6px 8px; position: static; }
+.auction-table th:first-child, .auction-table td:first-child { width: auto; padding-left: 4px; font-size: 13.5px; }
+.auction-table tbody tr { cursor: default; }
+.auction-table tbody tr:hover { background: none; }
+.auction-table td.auction-high { color: #8c392d; font-weight: 700; }
