@@ -11,6 +11,9 @@ The dataset holds raw source files, some with personal data: it stays private an
   /api/hf/stats?path=&group=&agg=&<col>=<op>.<value>&order=&limit=&format=csv
                            numeric statistics (GROUP BY + count/sum/avg/min/max/median/stddev/distinct) over one
                            file; path may also be bundle:<dataset> (the deployed data/v1, no download)
+  POST /api/hf/upload?dest=incoming/parcel_detail_kit/<machine>/<file>.jsonl.gz
+                           a teammate's crawl kit sends its gzipped result shards here (needs HF_TOKEN with write
+                           access to the dataset; only that folder, only gzip, up to MAX_UPLOAD bytes)
 """
 from __future__ import annotations
 
@@ -49,6 +52,38 @@ class BadPath(Exception):
 
 class TooLarge(Exception):
     pass
+
+
+class ReadOnly(Exception):
+    pass
+
+
+UPLOAD_DEST = re.compile(r"incoming/parcel_detail_kit/[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,80}\.jsonl\.gz")
+MAX_UPLOAD = 4_000_000
+
+
+def upload(dest: str, body: bytes) -> dict:
+    """Store one gzipped crawl shard in the private dataset (overwrites the same name: a resumed shard grows)."""
+    from huggingface_hub import HfApi
+    if not UPLOAD_DEST.fullmatch(dest or ""):
+        raise BadPath("dest must be incoming/parcel_detail_kit/<machine>/<file>.jsonl.gz")
+    if len(body) > MAX_UPLOAD:
+        raise TooLarge(len(body))
+    if body[:2] != b"\x1f\x8b":
+        raise BadPath("gzip body expected")
+    api = HfApi(token=os.environ["HF_TOKEN"])
+    try:
+        if not api.dataset_info(REPO).private:
+            raise ReadOnly("refusing: dataset is not private")
+        api.upload_file(path_or_fileobj=body, path_in_repo=dest, repo_id=REPO, repo_type="dataset",
+                        commit_message=f"crawl kit shard {dest.rsplit('/', 2)[-2]}/{dest.rsplit('/', 1)[-1]}")
+    except ReadOnly:
+        raise
+    except Exception as error:  # noqa: BLE001 — a read-only token answers 401/403
+        if "403" in str(error) or "401" in str(error) or "Forbidden" in str(error):
+            raise ReadOnly("the server's HF_TOKEN cannot write to the dataset") from error
+        raise
+    return {"uploaded": dest, "bytes": len(body)}
 
 
 def authorize(key: str | None) -> None:

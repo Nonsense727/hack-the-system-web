@@ -70,6 +70,34 @@ class Handler(BaseHTTPRequestHandler):
     def dashboard_error(self, status, key):
         return self.reply(status, {"error": ui(key), "error_key": key})
 
+    def do_POST(self):
+        """Only one write route: a crawl kit's gzipped result shard (server/hf.py upload)."""
+        url = urlsplit(self.path)
+        if url.path != "/api/hf/upload":
+            return self.reply(404, {"error": "not found"})
+        private = "no-store, private"
+        try:
+            HF.authorize(self.headers.get("X-Team-Key"))
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > HF.MAX_UPLOAD:
+                return self.reply(413, {"error": "shard too large"}, cache=private)
+            body = self.rfile.read(length)
+            dest = parse_qs(url.query).get("dest", [""])[-1]
+            return self.reply(200, HF.upload(dest, body), cache=private)
+        except HF.NotConfigured:
+            return self.reply(503, {"error": ui("hf.notConfigured"), "error_key": "hf.notConfigured"}, cache=private)
+        except HF.Forbidden:
+            return self.reply(401, {"error": ui("hf.forbidden"), "error_key": "hf.forbidden"}, cache=private)
+        except HF.BadPath as error:
+            return self.reply(400, {"error": str(error)}, cache=private)
+        except HF.TooLarge:
+            return self.reply(413, {"error": "shard too large"}, cache=private)
+        except HF.ReadOnly as error:
+            return self.reply(503, {"error": str(error), "error_key": "hf.readOnly"}, cache=private)
+        except Exception as error:  # noqa: BLE001
+            print(f"upload error: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            return self.reply(502, {"error": "upload to Hugging Face failed; the kit keeps the file and retries"}, cache=private)
+
     def do_OPTIONS(self):  # CORS preflight from a local dev server
         self.send_response(204)
         origin = self.headers.get("Origin", "")
