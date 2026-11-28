@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Багийн HF өгөгдөл</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    body { background: var(--ground); }
+    .hf-wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 40px; }
+    .hf-card { background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 16px 18px; margin-top: 14px; overflow-wrap: anywhere; }
+    .hf-path { font-family: ui-monospace, monospace; font-size: 13px; color: var(--muted); }
+    .hf-list button, .hf-list a { font-size: 14px; }
+    .hf-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 2px; border-bottom: 1px solid #e6ebe2; align-items: center; }
+    .hf-row .acts { display: flex; gap: 12px; white-space: nowrap; }
+    .hf-size { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .hf-table { overflow-x: auto; margin-top: 10px; }
+    .hf-table table { font-size: 12.5px; }
+    .hf-table th, .hf-table td { position: static; padding: 4px 6px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+    .hf-table th:first-child, .hf-table td:first-child { width: auto; padding-left: 6px; color: var(--ink); }
+    .hf-table tbody tr { cursor: default; }
+    input[type=password] { padding: 7px 9px; border: 1px solid var(--edge); border-radius: 6px; font-size: 15px; }
+    .hf-error { color: #8c392d; font-weight: 600; }
+  </style>
+  <script defer src="/hf.js"></script>
+</head>
+<body>
+  <main class="hf-wrap">
+    <h1 id="hf-title">HF</h1>
+    <p id="hf-note" class="minor"></p>
+    <section id="hf-login" class="hf-card" hidden>
+      <label><span id="hf-key-label"></span><br><input type="password" id="hf-key" autocomplete="current-password"></label>
+      <button type="button" class="text-button" id="hf-key-button"></button>
+      <p id="hf-login-error" class="hf-error"></p>
+    </section>
+    <section id="hf-browser" class="hf-card" hidden>
+      <div class="hf-path" id="hf-path"></div>
+      <div class="hf-list" id="hf-list"></div>
+    </section>
+    <section id="hf-preview" class="hf-card" hidden></section>
+  </main>
+</body>
+</html>
