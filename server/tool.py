@@ -784,7 +784,7 @@ def _fairness_groups(db, au2: str, have: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ violations 1–12
-# The citizen view numbers every pattern "Зөрчил 1–12": each row is a place to check, never a finding.
+# The citizen view numbers every pattern "Эрсдэл 1–12": each row is a place to check, never a finding.
 VIOLATIONS = ("fast_track", "before_app", "stuck", "realloc", "plan_conflict", "noncompetitive", "oversize",
               "same_day", "refused", "registration_delay", "bulk_day", "pre_election")
 REGISTRATION_DELAY_DAYS, BULK_DAY, MAX_VIOLATION_ROWS = 180, 50, 300

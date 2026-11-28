@@ -933,6 +933,22 @@ async function officerPage(token, au2, name) {
         card(t("op.companies"), o.companies.length ? h("ul", {class: "list"}, o.companies.map(c => h("li", null, h("span", {text: c.name}),
           h("span", {class: "num muted", text: num(c.parcels)})))) : h("p", {class: "small muted", text: t("value.missing")})),
         card(t("section.officer"), homBlock(o.hom, false)))));
+  api(`/api/tool/declarations?officer=${encodeURIComponent(name)}&au2=${encodeURIComponent(au2)}`).then(decl => {
+    if (token !== routeToken) return;
+    const years = decl.years || [];
+    const mnt = v => Number.isFinite(v) ? t("value.mnt", {n: num(v)}) : "—";
+    const body = years.length ? [h("p", {class: "small muted", style: {marginBottom: "8px"}, text: t("decl.note", {name: decl.hom_name || ""})}),
+      h("div", {class: "table-wrap"}, h("table", null,
+        h("thead", null, h("tr", null, ["colYear", "colPosition", "colAssets", "colChange", "colIncome"].map((k, i) =>
+          h("th", {class: i >= 2 ? "num" : null, text: t("decl." + k)})))),
+        h("tbody", null, years.map(y => h("tr", null, h("td", {class: "num", text: String(y.year)}),
+          h("td", {class: "small", text: [y.position, y.organization].filter(Boolean).join(", ")}),
+          h("td", {class: "num", text: mnt(y.assets_total)}), h("td", {class: "num", text: mnt(y.assets_change)}),
+          h("td", {class: "num", text: mnt(y.income_cumulative)}))))))]
+      : [h("p", {class: "small muted", text: t("decl.none")})];
+    const split = view.querySelector(".split");
+    if (split) view.insertBefore(card(t("decl.title"), body), split);
+  }).catch(() => {});
   if (token === routeToken) view.insertBefore(card(t("v.officerTitle"),
     (o.violations || []).length ? [violationTable(o.violations, au2, true),
       h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("v.note")})] : h("p", {class: "small muted", text: t("v.officerNone")})),
