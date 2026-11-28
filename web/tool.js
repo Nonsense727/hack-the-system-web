@@ -138,7 +138,7 @@ async function route() {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
   const section = {citizen: "citizen", parcel: "citizen", officer: "citizen", point: "citizen", mine: "citizen",
-    journalist: "journalist", unit: "journalist"}[parts[0]];
+    journalist: "journalist", unit: "journalist", network: "journalist"}[parts[0]];
   markNav(section);
   clearMaps();
   tooltip.hidden = true;
@@ -155,6 +155,7 @@ async function route() {
     if (parts[0] === "officer" && parts[2]) return await officerPage(token, parts[1], parts[2]);
     if (parts[0] === "journalist") return await journalistPage(token, params);
     if (parts[0] === "unit" && parts[2]) return await unitPage(token, parts[1], parts[2], params);
+    if (parts[0] === "network") return await networkPage(token, params);
     return homePage(token);
   } catch (error) {
     paint(token, h("div", {class: "note warn", role: "alert"}, error.message || t("error")));
@@ -782,7 +783,7 @@ async function journalistPage(token, params) {
   if (!paint(token,
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("j.title")}), h("p", {text: t("j.subtitle", {place: data.place || ""})})),
-      areaSwitch(() => route())),
+      h("div", {class: "toolbar"}, h("a", {class: "btn", href: "#/network"}, t("n.open")), areaSwitch(() => route()))),
     h("div", {class: "toolbar"},
       h("label", {for: "since"}, t("j.since"), sinceSelect), summary,
       h("button", {class: "btn text", type: "button", onclick: table}, svgIcon(ICON.download), t("u.download"))),

@@ -23,6 +23,7 @@ from server import hom_review as HR
 from server import live as L
 from server import query as Q
 from server import tool as T
+from server import tool_network as TN
 from server import watch as W
 from server.i18n import WEB, index_page, messages, tool_page, ui
 
@@ -324,8 +325,16 @@ class Handler(BaseHTTPRequestHandler):
     def api_tool(self, action, params):
         """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
         one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
-        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases"):
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases", "network"):
             return self.dashboard_error(404, "error.page")
+        if action == "network":
+            code, q, node = one("au2"), one("q")[:80], one("node")[:160]
+            if code and code not in TN.PILOT:
+                return self.dashboard_error(400, "error.place")
+            depth = 2 if one("depth") == "2" else 1
+            limit = int(one("limit")) if one("limit").isdigit() else 200
+            return self.snapshot(f"tool-network-{code}-{quote(q)}-{quote(node)}-{depth}-{limit}",
+                                 lambda: _with(TN.network, code or None, q, node, depth, limit))
         if action == "point":
             try:
                 lat, lon = _coordinate(one("lat"), one("lon"))
