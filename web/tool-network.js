@@ -1,228 +1,192 @@
 "use strict";
-// Journalist tab: cross-source connection network (/api/tool/network). Search, open a node, expand its links.
-// Solid edge = the two records share a key in one dataset; dashed edge = matched by name only (not verified).
-// Uses helpers from tool.js (h, t, api, paint, num, svgIcon, ICON) and tool-graph.js (drawNetwork, networkLegend).
+// Journalist tab: how our sources connect, as a schema plus linked tables (/api/tool/entities, /api/tool/entity).
+// #/network            schema of entity types with live counts + starting tables
+// #/network?q=...      search results
+// #/network?id=<id>    one entity and everything linked to it, grouped by kind; every row links on
+// "баттай" = same record in one dataset; "нэрээр" / dashed = name match only (not verified).
+// Uses helpers from tool.js (h, t, api, paint, num, signalName).
 
-Object.assign(GRAPH_KINDS, {
-  place: {shape: "circle", r: 16, fill: "var(--primary)", label: true},
-  auction: {shape: "circle", r: 8, fill: "var(--series-procedure, #b5562f)", label: true},
-  bidder: {shape: "diamond", r: 8, fill: "var(--series-cluster, #6c5ba7)", label: true},
-  signal: {shape: "circle", r: 10, fill: "var(--series-protected, #c0392b)", label: true},
-  project: {shape: "circle", r: 7, fill: "var(--on-surface-variant)", label: true},
-  licence: {shape: "square", r: 7, fill: "var(--on-surface-variant)", label: true},
-});
-const NETWORK_KINDS = ["place", "officer", "official", "company", "parcel", "signal", "auction", "bidder", "project", "licence"];
-const NETWORK_CAP = 260;
-// 3D view: 3d-force-graph (three.js / WebGL, MIT), pinned and loaded only when the network page opens.
-const FG3D_URL = "https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.1/dist/3d-force-graph.min.js";
-const KIND_COLOR = {place: "#ffffff", officer: "#ff7043", official: "#b0bec5", company: "#42a5f5", parcel: "#78909c",
-  signal: "#ef5350", auction: "#66bb6a", bidder: "#ba68c8", project: "#26c6da", licence: "#ffca28"};
-const KIND_SIZE = {place: 14, officer: 5, company: 4, signal: 5, auction: 2.5, bidder: 2.5, official: 2, project: 2,
-  licence: 2, parcel: 0.7};
-let fg3dPromise = null;
-function loadForceGraph() {
-  if (typeof ForceGraph3D === "function") return Promise.resolve();
-  fg3dPromise = fg3dPromise || new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = FG3D_URL; s.async = true; s.crossOrigin = "anonymous";
-    s.onload = resolve; s.onerror = () => { fg3dPromise = null; reject(new Error("3d library")); };
-    document.head.append(s);
-  });
-  return fg3dPromise;
+const SCHEMA_POS = {
+  official: [120, 60], officer: [380, 60], company: [640, 60], licence: [900, 60],
+  signal: [120, 210], parcel: [380, 210], place: [640, 210], project: [900, 210],
+  auction: [640, 350], bidder: [900, 470],
+};
+// Where along a line the label sits (0..1 from the first kind), to keep crossing lines' labels apart.
+const LABEL_AT = {"officer-place": 0.28, "company-parcel": 0.28};
+const KIND_ORDER = ["officer", "company", "official", "signal", "auction", "bidder", "project", "licence", "place", "parcel"];
+
+function entityHref(id) { return `#/network?id=${encodeURIComponent(id)}`; }
+function kindLabel(kind) { return t("g." + kind); }
+function entityName(n) { return n.kind === "signal" ? signalName(n.label) : String(n.label); }
+function link(n) { return h("a", {href: entityHref(n.id)}, entityName(n)); }
+function basisBadge(basis) {
+  return h("span", {class: "badge plain" + (basis === "name" ? "" : " primary"), text: basis === "name" ? t("x.byName") : t("x.byKey")});
 }
-function webglOk() {
-  try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; }
-}
-function escapeHtml(text) {
-  return String(text).replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
-}
-function edgeTipText(e) {
-  return `${t("n.edge." + e.kind) || e.kind}\n${e.basis === "name" ? t("g.edgeName") : e.basis === "spatial" ? t("n.edgeSpatial") : t("g.edgeKey")}` +
-    `${e.weight > 1 ? "\n" + t("n.weight", {n: num(e.weight)}) : ""}\n${t("g.source", {source: e.source_dataset})}`;
-}
-function legend3d() {
-  const wrap = h("div", {class: "legend"});
-  for (const kind of NETWORK_KINDS) wrap.append(h("span", null, h("i", {style: {background: KIND_COLOR[kind], borderRadius: "50%"}}), t("g." + kind)));
-  for (const [color, key] of [["#9fb3c8", "g.edgeKey"], ["#ffb74d", "g.edgeName"], ["#ce93d8", "n.edge.companion"]]) {
-    wrap.append(h("span", null, h("i", {style: {background: color, height: "3px", width: "16px"}}), t(key)));
+function mln(v, d = 1) { return v == null ? "—" : num(v / 1e6, d); }
+
+function schemaSvg(schema, onPick) {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; return e; };
+  const svg = el("svg", {viewBox: "0 -40 1020 610", class: "schema", role: "img", "aria-label": t("x.schema")});
+  const W = 168, H = 52;
+  const pairs = new Map();
+  for (const l of schema.links) {
+    if (!SCHEMA_POS[l.a] || !SCHEMA_POS[l.b] || !schema.nodes[l.a] || !schema.nodes[l.b]) continue;
+    const key = `${l.a}|${l.b}`;
+    const p = pairs.get(key) || {a: l.a, b: l.b, name: true, parts: []};
+    p.name = p.name && l.basis === "name";
+    p.parts.push(`${t("x.rel." + l.kind)} ${num(l.count)}`);
+    pairs.set(key, p);
   }
-  return wrap;
+  const labels = [];
+  for (const p of pairs.values()) {
+    let [x1, y1] = SCHEMA_POS[p.a], [x2, y2] = SCHEMA_POS[p.b];
+    let d, lx, ly;
+    if (p.a === p.b) {
+      d = `M${x1 + 30} ${y1 + H / 2} C ${x1 + 80} ${y1 + 90}, ${x1 - 80} ${y1 + 90}, ${x1 - 30} ${y1 + H / 2}`;
+      lx = x1; ly = y1 + 80;
+    } else if (y1 === y2 && Math.abs(x2 - x1) > 300) {
+      const mx = (x1 + x2) / 2;
+      d = `M${x1} ${y1 - H / 2} Q ${mx} ${y1 - 75}, ${x2} ${y2 - H / 2}`;
+      lx = mx; ly = y1 - 50;
+    } else {
+      d = `M${x1} ${y1} L${x2} ${y2}`;
+      const f = LABEL_AT[`${p.a}-${p.b}`] ?? LABEL_AT[`${p.b}-${p.a}`] ?? 0.5;
+      const flip = LABEL_AT[`${p.b}-${p.a}`] != null && LABEL_AT[`${p.a}-${p.b}`] == null;
+      const k = flip ? 1 - f : f;
+      lx = x1 + (x2 - x1) * k; ly = y1 + (y2 - y1) * k;
+    }
+    svg.append(el("path", {d, class: "schema-link" + (p.name ? " name" : "")}));
+    labels.push([lx, ly, p.parts.join(" · ")]);
+  }
+  for (const [lx, ly, text] of labels) {
+    const w = text.length * 6.2 + 14;
+    const g = el("g", {class: "schema-edge-label"});
+    g.append(el("rect", {x: lx - w / 2, y: ly - 10, width: w, height: 20, rx: 10}), el("text", {x: lx, y: ly + 4, "text-anchor": "middle"}, text));
+    svg.append(g);
+  }
+  for (const k of Object.keys(SCHEMA_POS).filter(k => schema.nodes[k])) {
+    const [x, y] = SCHEMA_POS[k];
+    const g = el("g", {class: `schema-node k-${k}`, tabindex: "0", role: "button"});
+    g.append(el("rect", {x: x - W / 2, y: y - H / 2, width: W, height: H, rx: 12}),
+      el("text", {x, y: y - 4, "text-anchor": "middle", class: "t1"}, kindLabel(k)),
+      el("text", {x, y: y + 16, "text-anchor": "middle", class: "t2"}, num(schema.nodes[k])));
+    g.addEventListener("click", () => onPick(k));
+    g.addEventListener("keydown", e => { if (e.key === "Enter") onPick(k); });
+    svg.append(g);
+  }
+  return svg;
 }
-let fg3d = null;
 
-function networkLabel(n) {
-  if (n.kind === "signal") return signalName(n.label);
-  if (n.kind === "parcel") return n.label;
-  return String(n.label || "").length > 28 ? String(n.label).slice(0, 27) + "…" : n.label;
+const COLUMNS = {
+  officer: [["x.name", r => link(r)], ["x.parcels", r => num(r.parcels ?? r.edge?.weight ?? r.degree)],
+    ["x.flaggedShare", r => r.flagged_share != null ? num(r.flagged_share * 100) + "%" : "—"], ["x.links", r => num(r.degree)]],
+  company: [["x.name", r => link(r)], ["x.viaLinks", r => num(r.edge?.weight ?? r.degree)], ["x.status", r => r.status || "—"]],
+  official: [["x.name", r => link(r)], ["x.org", r => r.organization || "—"], ["x.position", r => r.position || "—"],
+    ["x.years", r => (r.years || []).join(", ") || "—"], ["x.match", r => basisBadge(r.edge?.basis || "name")]],
+  signal: [["x.signal", r => link(r)], ["x.viaLinks", r => num(r.edge?.weight ?? r.degree)]],
+  auction: [["x.code", r => link(r)], ["x.year", r => r.year || "—"], ["x.start", r => mln(r.start_price, 2)],
+    ["x.final", r => mln(r.final_bid, 2)], ["x.participants", r => `${r.participants ?? "—"} / ${r.bidders ?? "—"}`],
+    ["x.flags", r => (r.flags || []).map(f => t("n.flag." + f)).join(", ") || "—"]],
+  bidder: [["x.bidder", r => link(r)], ["x.relation", r => r.edge ? t("n.edge." + r.edge.kind) : "—"], ["x.links", r => num(r.degree)]],
+  parcel: [["x.parcel", r => h("a", {href: entityHref(r.id)}, r.label)], ["x.date", r => r.decision_date ? String(r.decision_date).slice(0, 10) : "—"],
+    ["x.appType", r => r.app_type || "—"], ["x.value", r => mln(r.value_mnt, 1)],
+    ["x.signals", r => (r.signals || []).map(s => signalName(s)).join(", ") || "—"]],
+  place: [["x.name", r => link(r)]],
+  project: [["x.name", r => link(r)], ["x.match", r => basisBadge(r.edge?.basis || "key")]],
+  licence: [["x.name", r => link(r)]],
+};
+
+function table(kind, rows) {
+  const cols = COLUMNS[kind] || COLUMNS.place;
+  return h("div", {class: "table-wrap"}, h("table", {class: "linked"},
+    h("thead", null, h("tr", null, cols.map(([key]) => h("th", {text: t(key)})))),
+    h("tbody", null, rows.map(r => h("tr", null, cols.map(([, cell]) => h("td", null, cell(r))))))));
 }
 
-function networkTip(n) {
-  const lines = [`${t("g." + n.kind)}: ${n.kind === "signal" ? signalName(n.label) : n.label}`];
-  if (n.organization) lines.push(`${n.organization}${n.position ? ", " + n.position : ""}`);
-  if (n.years && n.years.length) lines.push(t("n.years", {years: n.years.join(", ")}));
-  if (n.parcels != null) lines.push(t("n.parcels", {n: num(n.parcels)}));
-  if (n.flagged_share != null) lines.push(t("n.flagged", {p: num(n.flagged_share * 100)}));
-  if (n.flags && n.flags.length) lines.push(n.flags.map(f => t("n.flag." + f)).join(", "));
-  if (n.start_price != null) lines.push(t("n.price", {start: num(n.start_price / 1e6, 1), final: n.final_bid != null ? num(n.final_bid / 1e6, 1) : "—"}));
-  if (n.kind === "official") lines.push(t("officer.homNote"));
-  if (n.kind === "bidder") lines.push(t("n.bidderNote"));
-  lines.push(t("n.degree", {n: num(n.degree || 0)}));
-  return lines.join("\n");
+function factsOf(n) {
+  const out = [[t("x.kind"), kindLabel(n.kind)]];
+  if (n.au2) out.push([t("x.area"), (AREAS.areas.find(a => a.au2 === n.au2) || {}).name || n.au2]);
+  if (n.parcels != null) out.push([t("x.parcels"), num(n.parcels)]);
+  if (n.flagged_share != null) out.push([t("x.flaggedShare"), num(n.flagged_share * 100) + "%"]);
+  if (n.organization) out.push([t("x.org"), n.organization]);
+  if (n.position) out.push([t("x.position"), n.position]);
+  if (n.years && n.years.length) out.push([t("x.years"), n.years.join(", ")]);
+  if (n.app_type) out.push([t("x.appType"), n.app_type]);
+  if (n.decision_date) out.push([t("x.date"), String(n.decision_date).slice(0, 10)]);
+  if (n.value_mnt != null) out.push([t("x.value"), mln(n.value_mnt) + " " + t("x.mln")]);
+  if (n.start_price != null) out.push([t("x.start"), mln(n.start_price, 2) + " " + t("x.mln")]);
+  if (n.final_bid != null) out.push([t("x.final"), mln(n.final_bid, 2) + " " + t("x.mln")]);
+  if (n.flags && n.flags.length) out.push([t("x.flags"), n.flags.map(f => t("n.flag." + f)).join(", ")]);
+  if (n.status) out.push([t("x.status"), n.status]);
+  out.push([t("x.links"), num(n.degree || 0)]);
+  return out;
 }
 
 async function networkPage(token, params) {
-  const area = params.get("area") || "";
-  const state = {nodes: new Map(), edges: new Map(), focus: null};
-  const graphBox = h("div", {class: "graph-box"});
-  const legendBox = h("div");
-  const status = h("p", {class: "small muted", style: {minHeight: "1.2em"}});
-  let mode = store.get("gazar-net-mode", webglOk() ? "3d" : "2d");
-  const info = h("div", {class: "stack"});
-  const stats = h("p", {class: "small muted"});
-  const input = h("input", {type: "search", placeholder: t("n.searchHint"), "aria-label": t("n.search"), value: params.get("q") || ""});
+  const id = params.get("id"), q = params.get("q") || "";
+  const input = h("input", {type: "search", placeholder: t("n.searchHint"), "aria-label": t("n.search"), value: q});
+  const search = h("form", {class: "toolbar", onsubmit: e => { e.preventDefault();
+    location.hash = input.value.trim() ? `#/network?q=${encodeURIComponent(input.value.trim())}` : "#/network"; }},
+    input, h("button", {class: "btn", type: "submit"}, t("n.search")));
+  const head = h("section", {class: "page-head"},
+    h("div", null, h("h1", {text: t("x.title")}), h("p", {text: t("x.subtitle")})),
+    h("a", {class: "btn text", href: id || q ? "#/network" : "#/journalist"}, id || q ? t("x.backSchema") : t("n.back")));
+  const note = h("p", {class: "small muted", text: t("n.note")});
 
-  function merge(data, replace) {
-    if (replace) { state.nodes.clear(); state.edges.clear(); state.zoomed = false; }
-    for (const n of data.nodes || []) state.nodes.set(n.id, {...(state.nodes.get(n.id) || {}), ...n});
-    for (const e of data.edges || []) state.edges.set(`${e.source}|${e.target}|${e.kind}`, e);
-    if (state.nodes.size > NETWORK_CAP) {
-      const keep = new Set([...state.nodes.keys()].slice(-NETWORK_CAP));
-      if (state.focus) keep.add(state.focus);
-      for (const id of [...state.nodes.keys()]) if (!keep.has(id)) state.nodes.delete(id);
-    }
-    for (const [k, e] of [...state.edges]) if (!state.nodes.has(e.source) || !state.nodes.has(e.target)) state.edges.delete(k);
-  }
-
-  async function draw3d(data) {
-    try { await loadForceGraph(); } catch { mode = "2d"; status.textContent = t("n.no3d"); return draw(); }
-    if (token !== routeToken) return;
-    let host = graphBox.querySelector(".graph3d");
-    if (!host || !fg3d) {
-      if (fg3d && fg3d._destructor) fg3d._destructor();
-      host = h("div", {class: "graph3d"});
-      graphBox.replaceChildren(host);
-      try { fg3d = new ForceGraph3D(host); } catch { fg3d = ForceGraph3D()(host); }
-      fg3d.width(host.clientWidth || 800).height(600).backgroundColor("#0e1216").showNavInfo(false)
-        .nodeId("id").nodeOpacity(0.95).nodeResolution(14)
-        .nodeVal(n => (KIND_SIZE[n.kind] || 1) * (1 + Math.log1p(n.degree || 1) / 2))
-        .nodeColor(n => n.id === state.focus ? "#fff59d" : (KIND_COLOR[n.kind] || "#90a4ae"))
-        .nodeLabel(n => `<div class="fg-tip">${escapeHtml(networkTip(n)).replace(/\n/g, "<br>")}</div>`)
-        .linkColor(l => l.basis === "name" ? "#ffb74d" : l.kind === "companion" ? "#ce93d8" : "#9fb3c8")
-        .linkOpacity(0.45)
-        .linkWidth(l => l.basis === "name" ? 0.3 : Math.min(2.5, 0.4 + Math.log1p(l.weight || 1) * 0.5))
-        .linkDirectionalParticles(l => ["companion", "won", "decided_for"].includes(l.kind) ? 2 : 0)
-        .linkDirectionalParticleWidth(1.6)
-        .linkLabel(l => `<div class="fg-tip">${escapeHtml(edgeTipText(l)).replace(/\n/g, "<br>")}</div>`)
-        .cooldownTicks(200)
-        .onEngineStop(() => { if (!state.zoomed && fg3d) { state.zoomed = true; fg3d.zoomToFit(700, 40); } })
-        .onNodeClick(n => {
-          const r = 1 + 90 / Math.max(1, Math.hypot(n.x || 0, n.y || 0, n.z || 0));
-          fg3d.cameraPosition({x: (n.x || 0) * r, y: (n.y || 0) * r, z: (n.z || 0) * r}, n, 900);
-          select(n);
-        });
-      fg3d.d3Force("charge").strength(-110);
-      fg3d.d3Force("link").distance(l => l.basis === "name" ? 80 : 50);
-      window.addEventListener("resize", () => { if (fg3d && host.isConnected) fg3d.width(host.clientWidth); });
-      const layer = h("div", {class: "fg-labels"});
-      host.append(layer);
-      const tick = () => {
-        if (!host.isConnected || !fg3d) return;
-        for (const el of layer.children) {
-          const n = el._node;
-          if (n.x == null) continue;
-          const c = fg3d.graph2ScreenCoords(n.x, n.y, n.z);
-          el.style.transform = `translate(${Math.round(c.x)}px, ${Math.round(c.y)}px)`;
-        }
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    }
-    fg3d.graphData({nodes: data.nodes, links: data.edges.map(e => ({...e}))});
-    // Labels for the hubs (places, officers, companies, signals, auctions), most connected first, plus the focus.
-    const layer = graphBox.querySelector(".fg-labels");
-    const labelled = data.nodes.filter(n => n.id === state.focus || ["place", "officer", "company", "signal"].includes(n.kind))
-      .sort((a, b) => (b.id === state.focus) - (a.id === state.focus) || (b.kind === "place") - (a.kind === "place") ||
-        (b.degree || 0) - (a.degree || 0)).slice(0, 18);
-    layer.replaceChildren(...labelled.map(n => {
-      const el = h("span", {class: "fg-label" + (n.kind === "place" ? " big" : ""), text: networkLabel(n)});
-      el._node = n;
-      return el;
-    }));
-  }
-
-  function draw() {
-    const data = {nodes: [...state.nodes.values()], edges: [...state.edges.values()]};
-    if (!data.nodes.length) { graphBox.replaceChildren(h("p", {class: "small muted", text: t("g.empty")})); return; }
-    legendBox.replaceChildren(mode === "3d" ? legend3d() : networkLegend(NETWORK_KINDS, k => t("g." + k)));
-    if (mode === "3d") return draw3d(data);
-    if (fg3d && fg3d._destructor) { fg3d._destructor(); fg3d = null; }
-    drawNetwork(graphBox, data, {
-      title: t("n.title"), label: networkLabel, tip: networkTip,
-      edgeTip: e => `${t("n.edge." + e.kind) || e.kind}\n${e.basis === "name" ? t("g.edgeName") : e.basis === "spatial" ? t("n.edgeSpatial") : t("g.edgeKey")}` +
-        `${e.weight > 1 ? "\n" + t("n.weight", {n: num(e.weight)}) : ""}\n${t("g.source", {source: e.source_dataset})}`,
-      onOpen: n => select(n),
+  if (id) {
+    const data = await api(`/api/tool/entity?id=${encodeURIComponent(id)}`);
+    if (!data.found) return paint(token, head, search, h("p", {class: "note warn", text: t("n.notFound")}));
+    const n = data.node;
+    const actions = [];
+    if (n.kind === "officer") actions.push(h("a", {class: "btn text", href: `#/officer/${n.au2}/${encodeURIComponent(n.label)}`}, t("n.openOfficer")));
+    if (n.kind === "parcel") actions.push(h("a", {class: "btn text", href: `#/parcel/${n.label}`}, t("n.openParcel")));
+    if (n.kind === "auction" && n.auction_id) actions.push(h("a", {class: "btn text", href: `https://www.mle.mn/auction/detail/${n.auction_id}`, target: "_blank", rel: "noopener noreferrer"}, "mle.mn ↗"));
+    const summary = h("section", {class: "card"}, h("h2", {text: entityName(n)}),
+      h("dl", {class: "kv"}, factsOf(n).map(([k, v]) => [h("dt", {text: k}), h("dd", {text: String(v)})])),
+      actions.length ? h("div", {class: "toolbar"}, actions) : null,
+      n.kind === "bidder" ? h("p", {class: "small muted", text: t("n.bidderNote")}) : null,
+      n.kind === "official" ? h("p", {class: "small muted", text: t("officer.homNote")}) : null);
+    const groups = KIND_ORDER.filter(k => data.groups[k]).map(k => {
+      const g = data.groups[k];
+      return h("section", {class: "card"},
+        h("h2", {text: `${kindLabel(k)} · ${num(g.total)}`}),
+        g.total > g.rows.length ? h("p", {class: "small muted", text: t("x.shown", {shown: num(g.rows.length), total: num(g.total)})}) : null,
+        table(k, g.rows));
     });
+    if (!paint(token, head, search, h("div", {class: "stack"}, summary, ...groups, note))) return;
+    if (n.kind === "officer") declarationsCard(n).then(card => { if (card && token === routeToken) summary.after(card); }).catch(() => {});
+    return;
   }
 
-  function select(n) {
-    state.focus = n.id;
-    if (fg3d && mode === "3d") fg3d.nodeColor(fg3d.nodeColor());
-    const actions = h("div", {class: "toolbar"},
-      h("button", {class: "btn", type: "button", onclick: () => load({node: n.id}, false)}, t("n.expand")),
-      h("button", {class: "btn text", type: "button", onclick: () => load({node: n.id}, true)}, t("n.only")));
-    const links = [];
-    if (n.kind === "officer") links.push(h("a", {href: `#/officer/${n.au2}/${encodeURIComponent(n.label)}`}, t("n.openOfficer")));
-    if (n.kind === "parcel") links.push(h("a", {href: `#/parcel/${n.label}`}, t("n.openParcel")));
-    if (n.kind === "auction" && n.auction_id) links.push(h("a", {href: `https://www.mle.mn/auction/detail/${n.auction_id}`, target: "_blank", rel: "noopener noreferrer"}, "mle.mn ↗"));
-    info.replaceChildren(h("section", {class: "card"},
-      h("h2", {text: n.kind === "signal" ? signalName(n.label) : n.label}),
-      h("p", {class: "small muted", text: t("g." + n.kind)}),
-      h("pre", {class: "small", style: {whiteSpace: "pre-wrap", fontFamily: "inherit"}, text: networkTip(n)}),
-      actions, links.length ? h("p", null, ...links) : null));
-    if (n.kind === "officer") declarationsCard(n).then(card => { if (card && state.focus === n.id) info.append(card); }).catch(() => {});
+  if (q) {
+    const data = await api(`/api/tool/entities?q=${encodeURIComponent(q)}`);
+    const byKind = {};
+    for (const r of data.rows) (byKind[r.kind] = byKind[r.kind] || []).push(r);
+    const cards = KIND_ORDER.filter(k => byKind[k]).map(k => h("section", {class: "card"}, h("h2", {text: `${kindLabel(k)} · ${num(byKind[k].length)}`}), table(k, byKind[k])));
+    return paint(token, head, search, h("p", {class: "small muted", text: t("x.results", {n: num(data.total), q})}),
+      h("div", {class: "stack"}, cards.length ? cards : h("p", {class: "note", text: t("n.notFound")}), note));
   }
 
-  async function load(query, replace) {
-    const qs = new URLSearchParams({...(area ? {au2: area} : {}), ...query});
-    status.textContent = t("loading");
-    if (mode !== "3d" || !fg3d) graphBox.replaceChildren(h("div", {class: "progress", role: "progressbar", "aria-label": t("loading")}));
-    const data = await api(`/api/tool/network?${qs}`);
-    status.textContent = "";
-    if (token !== routeToken) return;
-    stats.textContent = t("n.stats", {officers: num(data.counts.officer || 0), companies: num(data.counts.company || 0),
-      officials: num(data.counts.official || 0), auctions: num(data.counts.auction || 0), bidders: num(data.counts.bidder || 0),
-      parcels: num(data.counts.parcel || 0), edges: num(data.edges_total || 0)});
-    if (data.found === false) { status.textContent = t("n.notFound"); return; }
-    merge(data, replace);
-    draw();
-    const hidden = data.hidden && Object.values(data.hidden)[0];
-    if (hidden) info.append(h("p", {class: "small muted", text: t("n.hidden", {n: num(hidden)})}));
-  }
-
-  const search = h("form", {class: "toolbar", onsubmit: e => { e.preventDefault(); state.focus = null;
-    load(input.value.trim() ? {q: input.value.trim()} : {}, true); }},
-    input, h("button", {class: "btn", type: "submit"}, t("n.search")),
-    h("button", {class: "btn text", type: "button", onclick: () => { input.value = ""; load({}, true); }}, t("n.overview")));
-  const areaSelect = h("select", {"aria-label": t("n.area"), onchange: e => { location.hash = `#/network?area=${e.target.value}`; }},
-    h("option", {value: "", selected: !area}, t("n.allAreas")),
-    AREAS.areas.map(a => h("option", {value: a.au2, selected: a.au2 === area}, a.name || a.au2)));
-  if (!paint(token,
-    h("section", {class: "page-head"},
-      h("div", null, h("h1", {text: t("n.title")}), h("p", {text: t("n.subtitle")})),
-      h("a", {class: "btn text", href: "#/journalist"}, t("n.back"))),
-    h("div", {class: "toolbar"}, areaSelect, stats),
-    search,
-    h("div", {class: "split"},
-      h("section", {class: "card"}, h("div", {class: "toolbar"}, legendBox,
-          h("button", {class: "btn text", type: "button", onclick: () => { mode = mode === "3d" ? "2d" : "3d";
-            store.set("gazar-net-mode", mode); if (fg3d && fg3d._destructor) { fg3d._destructor(); fg3d = null; } draw(); }},
-            t("n.toggle"))), status, graphBox,
-        h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("n.note")})),
-      info))) return;
-  info.replaceChildren(h("section", {class: "card"}, h("h2", {text: t("n.howTitle")}), h("p", {class: "small", text: t("n.how")})));
-  await load(input.value.trim() ? {q: input.value.trim()} : {}, true);
+  const data = await api("/api/tool/entities");
+  const tables = {};
+  const startCards = ["officer", "company", "auction", "bidder", "signal"].filter(k => (data.start[k] || []).length).map(k => {
+    const card = h("section", {class: "card", id: `start-${k}`}, h("h2", {text: t("x.start." + k)}), table(k, data.start[k]));
+    tables[k] = card;
+    return card;
+  });
+  const pick = kind => {
+    const card = tables[kind];
+    if (!card) return;
+    card.scrollIntoView({behavior: "smooth", block: "start"});
+    card.classList.add("flash");
+    setTimeout(() => card.classList.remove("flash"), 1200);
+  };
+  paint(token, head, search,
+    h("section", {class: "card"}, h("h2", {text: t("x.schema")}), h("p", {class: "small muted", text: t("x.schemaNote")}),
+      h("div", {class: "schema-wrap"}, schemaSvg(data.schema, pick))),
+    h("div", {class: "stack"}, startCards, note));
 }
-
 
 // Hand-exported asset declarations (ХОМ) of an officer, by year (/api/tool/declarations).
 const DECL_ROWS = [["income_declarant", "money"], ["income_family", "money"], ["real_estate_units", "count"],
@@ -234,7 +198,7 @@ async function declarationsCard(n) {
   if (!data.available || !data.years.length) return null;
   const years = data.years;
   const fmt = (v, kind) => v == null ? "—" : kind === "count" ? num(v) : num(v / 1e6, 1);
-  const table = h("table", {class: "decl"},
+  const tbl = h("table", {class: "decl"},
     h("thead", null, h("tr", null, h("th", {text: ""}), years.map(y => h("th", {text: String(y.year)})))),
     h("tbody", null, DECL_ROWS.map(([key, kind]) => h("tr", {class: key === "assets_change" ? "strong" : ""},
       h("th", {text: t("d." + key)}), years.map(y => h("td", {text: fmt(y[key], kind)}))))));
@@ -243,7 +207,7 @@ async function declarationsCard(n) {
   return h("section", {class: "card"},
     h("h2", {text: t("d.title")}),
     h("p", {class: "small muted", text: t("d.who", {name: data.hom_name || "", position: last.position || "", org: last.organization || ""})}),
-    h("div", {style: {overflowX: "auto"}}, table),
+    h("div", {style: {overflowX: "auto"}}, tbl),
     h("p", {class: "small muted", text: t("d.unit")}),
     growth ? h("p", {class: "note warn", text: t("d.growth", {change: num(last.assets_change / 1e6, 1), income: num(last.income_cumulative / 1e6, 1)})}) : null,
     last.land_text ? h("p", {class: "small", text: t("d.land", {text: last.land_text})}) : null,

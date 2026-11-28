@@ -853,7 +853,7 @@ async function journalistPage(token, params) {
   if (!paint(token,
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("j.title")}), h("p", {text: t("j.subtitle", {place: data.place || ""})})),
-      h("div", {class: "toolbar"}, h("a", {class: "btn", href: "#/network"}, t("n.open")), areaSwitch(() => route()))),
+      h("div", {class: "toolbar"}, h("a", {class: "btn", href: "#/network"}, t("x.title")), areaSwitch(() => route()))),
     h("div", {class: "toolbar"},
       h("label", {for: "since"}, t("j.since"), sinceSelect), summary,
       h("button", {class: "btn text", type: "button", onclick: table}, svgIcon(ICON.download), t("u.download"))),
