@@ -140,6 +140,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise W.BadInput("body")
             if action not in ("list", "save", "seen", "delete"):
                 return self.reply(404, {"error": "not found"}, cache=private)
+            if action == "list" and W.clean_phone(body.get("phone")) == W.DEMO_PHONE:
+                demo_key, _ = W.open_account(W.DEMO_PHONE, None, create=True)
+                if not W.points(demo_key):
+                    with D.connect() as db:
+                        for lat, lon, label, applied, status, status_date in W.DEMO_POINTS:
+                            W.save_point(demo_key, lat, lon, label, applied, T.point(db, lat, lon)["snapshot"],
+                                         status, status_date, demo=True)
             key, created = W.open_account(body.get("phone"), body.get("pin"), create=action == "save")
             if action == "save":
                 lat, lon = _coordinate(body.get("lat"), body.get("lon"))
@@ -163,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             with D.connect() as db:
                 for saved in W.points(key):
                     now = T.point(db, saved["lat"], saved["lon"])
-                    listed.append({k: saved[k] for k in ("id", "lat", "lon", "label", "applied_on", "created_at", "seen_at")}
+                    listed.append({k: saved[k] for k in ("id", "lat", "lon", "label", "applied_on", "created_at", "seen_at",
+                                                          "my_status", "my_status_date", "demo")}
                                   | {"place": now["place"], "parcels": len(now["inside"]),
                                      "changes": W.changes(saved["snapshot"], now["snapshot"]),
                                      "after": T.events_after(now, saved.get("applied_on"))})

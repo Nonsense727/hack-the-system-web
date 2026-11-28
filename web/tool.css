@@ -66,7 +66,7 @@ button, input, select { font: inherit; color: inherit; }
 .num { font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- app bar, tabs, bottom navigation */
-.top-bar { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; gap: 16px; padding: 0 16px;
+.top-bar { position: sticky; top: 0; z-index: 1100; display: flex; align-items: center; gap: 16px; padding: 0 16px;
   height: 64px; background: var(--surface-container); border-bottom: 1px solid var(--outline-variant); }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--on-surface); text-decoration: none;
   font-size: var(--fs-l); font-weight: 500; }
@@ -83,7 +83,7 @@ button, input, select { font: inherit; color: inherit; }
 .bottom-nav { display: none; }
 @media (max-width: 640px) {
   .tabs { display: none; }
-  .bottom-nav { position: sticky; bottom: 0; z-index: 1000; display: flex; height: 72px; background: var(--surface-container);
+  .bottom-nav { position: sticky; bottom: 0; z-index: 1100; display: flex; height: 72px; background: var(--surface-container);
     border-top: 1px solid var(--outline-variant); }
   .bottom-nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
     color: var(--on-surface-variant); text-decoration: none; font-size: var(--fs-s); font-weight: 500; }
@@ -294,3 +294,25 @@ table.linked th { font-weight: 500; color: var(--on-surface-variant); white-spac
 details.check { border-bottom: 1px solid var(--outline-variant, var(--outline)); padding: 6px 0; }
 details.check summary { cursor: pointer; font-weight: 500; }
 pre.request { white-space: pre-wrap; font: 13px/1.5 Roboto, system-ui, sans-serif; background: var(--surface-container, transparent); padding: 10px 12px; border-radius: 10px; }
+
+/* date picker (Material-style, Mongolian) */
+.date-wrap { position: relative; flex: 1; min-width: 220px; }
+.date-field { width: 100%; height: 56px; padding: 0 16px; text-align: left; border: 1px solid var(--outline); border-radius: 4px;
+  background: transparent; font-size: var(--fs-m); font-variant-numeric: tabular-nums; cursor: pointer; }
+.date-field.empty { color: var(--on-surface-variant); }
+.date-field:focus-visible { border: 2px solid var(--primary); }
+.date-panel { position: absolute; z-index: 1500; top: 60px; left: 0; width: 320px; max-width: calc(100vw - 32px); padding: 12px;
+  background: var(--surface-high); color: var(--on-surface); border-radius: 28px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.date-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 0 4px 8px; }
+.date-head .icon-btn { margin: 0; width: 40px; height: 40px; font-size: var(--fs-l); }
+.date-head select { height: 32px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; padding: 0 8px; }
+.date-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.date-grid .dow { font-size: var(--fs-s); color: var(--on-surface-variant); padding: 6px 0; }
+.date-grid button { height: 40px; border: 0; border-radius: 20px; background: transparent; cursor: pointer; font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums; }
+.date-grid button:hover:enabled { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.date-grid button.today { border: 1px solid var(--primary); color: var(--primary); }
+.date-grid button.sel { background: var(--primary); color: var(--on-primary); }
+.date-grid button:disabled { opacity: .3; cursor: default; }
+.date-foot { display: flex; justify-content: flex-end; gap: 4px; padding-top: 6px; }
+.field .date-wrap + label, .field label + .date-wrap { }

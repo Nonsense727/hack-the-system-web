@@ -61,6 +61,11 @@ def _connect() -> sqlite3.Connection:
                "fails INTEGER DEFAULT 0, locked_until REAL DEFAULT 0)")
     db.execute("CREATE TABLE IF NOT EXISTS points (id INTEGER PRIMARY KEY AUTOINCREMENT, user_key TEXT, lat REAL, lon REAL, "
                "label TEXT, applied_on TEXT, created_at TEXT, seen_at TEXT, snapshot TEXT)")
+    for column in ("my_status TEXT", "my_status_date TEXT", "demo INTEGER DEFAULT 0"):
+        try:
+            db.execute(f"ALTER TABLE points ADD COLUMN {column}")
+        except sqlite3.OperationalError:
+            pass                                  # column already there
     return db
 
 
@@ -135,7 +140,8 @@ def known(key: str) -> bool:
         return db.execute("SELECT 1 FROM users WHERE user_key = ?", [key]).fetchone() is not None
 
 
-def save_point(key: str, lat: float, lon: float, label: str, applied_on: str | None, snapshot: dict) -> int:
+def save_point(key: str, lat: float, lon: float, label: str, applied_on: str | None, snapshot: dict,
+               my_status: str | None = None, my_status_date: str | None = None, demo: bool = False) -> int:
     label = re.sub(r"\s+", " ", str(label or "")).strip()[:60]
     if applied_on and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", applied_on):
         raise BadInput("date")
@@ -144,19 +150,20 @@ def save_point(key: str, lat: float, lon: float, label: str, applied_on: str | N
         if count >= MAX_POINTS:
             raise BadInput("too_many")
         now = _now()
-        cur = db.execute("INSERT INTO points (user_key, lat, lon, label, applied_on, created_at, seen_at, snapshot) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        cur = db.execute("INSERT INTO points (user_key, lat, lon, label, applied_on, created_at, seen_at, snapshot, "
+                         "my_status, my_status_date, demo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          [key, round(lat, 6), round(lon, 6), label, applied_on or None, now, now,
-                          json.dumps(snapshot, ensure_ascii=False)])
+                          json.dumps(snapshot, ensure_ascii=False), my_status, my_status_date, int(demo)])
         return cur.lastrowid
 
 
 def points(key: str) -> list[dict]:
     with _connect() as db:
-        rows = db.execute("SELECT id, lat, lon, label, applied_on, created_at, seen_at, snapshot FROM points "
-                          "WHERE user_key = ? ORDER BY id", [key]).fetchall()
+        rows = db.execute("SELECT id, lat, lon, label, applied_on, created_at, seen_at, snapshot, my_status, my_status_date, "
+                          "demo FROM points WHERE user_key = ? ORDER BY id", [key]).fetchall()
     return [{"id": r[0], "lat": r[1], "lon": r[2], "label": r[3], "applied_on": r[4], "created_at": r[5],
-             "seen_at": r[6], "snapshot": json.loads(r[7] or "{}")} for r in rows]
+             "seen_at": r[6], "snapshot": json.loads(r[7] or "{}"), "my_status": r[8], "my_status_date": r[9],
+             "demo": bool(r[10])} for r in rows]
 
 
 def mark_seen(key: str, point_id: int, snapshot: dict) -> None:
@@ -185,3 +192,13 @@ def changes(before: dict, after: dict) -> list[dict]:
             out.append({"parcel_id": pid, "kind": "decision", "after": now.get("decision_date")})
     out += [{"parcel_id": pid, "kind": "gone"} for pid in before if pid not in after]
     return out
+
+
+# Demo account for the hackathon presentation: synthetic tracked points at real places, labelled «ЖИШЭЭ».
+DEMO_PHONE = "99266664"
+DEMO_POINTS = (
+    # place where a new parcel was granted after the (synthetic) refusal of this citizen's application
+    (48.862118, 106.465811, "ЖИШЭЭ: Мандал, хашааны газар", "2026-08-03", "refused", "2026-09-05"),
+    (48.058391, 107.225444, "ЖИШЭЭ: Баянзүрх, гэр хорооллын газар", "2025-06-10", "pending", None),
+    (48.648431, 106.762018, "ЖИШЭЭ: Мандал, өөрчлөлтгүй цэг", "2026-03-01", "pending", None),
+)
