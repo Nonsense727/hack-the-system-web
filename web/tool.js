@@ -432,14 +432,18 @@ function officerLink(au2, name) { return name ? h("a", {href: `#/officer/${au2}/
 function pointLink(r) {
   return r.lat != null ? h("a", {href: `#/point/${r.lat},${r.lon}`, class: "num small"}, `${Number(r.lat).toFixed(6)}, ${Number(r.lon).toFixed(6)}`) : "";
 }
-function violationTable(rows, au2, withNumber) {
-  return h("div", {class: "table-wrap"}, h("table", null,
+function violationTable(rows, au2, withNumber, withCoords = true) {
+  // The whole row opens the parcel; the officer cell opens the officer's profile.
+  return h("div", {class: "table-wrap"}, h("table", {class: "clickable"},
     h("thead", null, h("tr", null, withNumber ? h("th", {text: t("v.colName")}) : null, h("th", {text: t("v.colParcel")}),
-      h("th", {text: t("v.colPoint")}), h("th", {text: t("v.colDetail")}), h("th", {text: t("v.colOfficer")}))),
-    h("tbody", null, rows.map(r => h("tr", null,
+      withCoords ? h("th", {text: t("v.colPoint")}) : null, h("th", {text: t("v.colDetail")}), h("th", {text: t("v.colOfficer")}))),
+    h("tbody", null, rows.map(r => h("tr", {tabindex: "0", onclick: () => { location.hash = "#/parcel/" + r.parcel_id; },
+      onkeydown: e => { if (e.key === "Enter") location.hash = "#/parcel/" + r.parcel_id; }},
       withNumber ? h("td", {"data-tip": vWhy(r.n, r.median_days)}, h("span", {class: "badge plain", text: t("v.label", {n: r.n})}), " ", t(`v${r.n}.name`)) : null,
-      h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num"}, r.parcel_id)),
-      h("td", null, pointLink(r)), h("td", {class: "small", text: vRowText(r)}), h("td", {class: "small"}, officerLink(au2, r.officer)))))));
+      h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num", onclick: e => e.stopPropagation()}, r.parcel_id)),
+      withCoords ? h("td", {onclick: e => e.stopPropagation()}, pointLink(r)) : null,
+      h("td", {class: "small", text: vRowText(r)}),
+      h("td", {class: "small", onclick: e => e.stopPropagation()}, officerLink(au2, r.officer)))))));
 }
 async function violationsSection(au2) {
   const areas = AREAS.areas;
@@ -451,7 +455,7 @@ async function violationsSection(au2) {
     const v = data && data.violations.find(x => x.n === n);
     const rows = v ? v.rows.map(r => ({...r, n})) : [];
     const box = h("div");
-    const render = k => box.replaceChildren(violationTable(rows.slice(0, k), au2, false),
+    const render = k => box.replaceChildren(violationTable(rows.slice(0, k), au2, false, false),
       rows.length > k ? h("button", {class: "btn text", type: "button", onclick: () => render(rows.length)}, t("v.more", {n: num(rows.length - k)})) : "");
     render(15);
     detail.replaceChildren(h("h3", {text: t("v.listTitle", {n, name: t(`v${n}.name`), area: areaInfo(au2).name})}),
@@ -915,7 +919,9 @@ async function officerPage(token, au2, name) {
   paint(token, back("#/citizen"),
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: o.name}), h("p", {text: `${t("op.title")} · ${t("op.subtitle", {place: o.place || "", province: o.province || ""})}`})),
-      statusChips),
+      h("div", {class: "stack", style: {gap: "8px", alignItems: "flex-end"}}, statusChips,
+        h("a", {class: "btn outlined", href: "https://xacxom.iaac.mn/xacxom", target: "_blank", rel: "noopener noreferrer"},
+          svgIcon(ICON.open), t("officer.homLink")))),
     h("p", {class: "note", style: {marginBottom: "16px"}, text: t("op.coverage", {crawled: num(o.coverage.area_crawled), n: num(o.coverage.officer_parcels)})}),
     h("div", {class: "split"},
       h("div", {class: "stack"},
