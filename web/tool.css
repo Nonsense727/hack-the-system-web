@@ -269,8 +269,18 @@ details.card[open] > summary::after { content: "▴"; }
 .decl th, .decl td { padding: 4px 6px; border-bottom: 1px solid var(--outline-variant, #ddd); text-align: right; white-space: nowrap; }
 .decl th:first-child { text-align: left; font-weight: 500; }
 .decl tr.strong td, .decl tr.strong th { font-weight: 600; }
-.graph3d { position: relative; height: 600px; width: 100%; border-radius: 12px; overflow: hidden; background: #0e1216; }
-.fg-tip { background: rgba(14,18,22,.92); color: #fff; padding: 6px 9px; border-radius: 6px; font: 12.5px/1.45 Roboto, system-ui, sans-serif; max-width: 320px; white-space: normal; }
-.fg-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.fg-label { position: absolute; left: 0; top: 0; margin: 10px 0 0 8px; font: 500 11.5px/1 Roboto, system-ui, sans-serif; color: #e8eef3; text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; }
-.fg-label.big { font-size: 14px; font-weight: 600; color: #fff; }
+.schema-wrap { overflow-x: auto; }
+.schema { width: 100%; min-width: 720px; height: auto; display: block; }
+.schema-link { stroke: var(--outline); stroke-width: 2; fill: none; }
+.schema-link.name { stroke-dasharray: 6 5; stroke: var(--on-surface-variant); }
+.schema-edge-label rect { fill: var(--surface-container, var(--surface)); stroke: var(--outline-variant, var(--outline)); }
+.schema-edge-label text { font: 500 11px Roboto, system-ui, sans-serif; fill: var(--on-surface-variant); }
+.schema-node { cursor: pointer; }
+.schema-node rect { fill: var(--surface-container-high, var(--surface)); stroke: var(--primary); stroke-width: 1.5; }
+.schema-node:hover rect, .schema-node:focus rect { fill: var(--primary-container); }
+.schema-node .t1 { font: 500 14px Roboto, system-ui, sans-serif; fill: var(--on-surface); }
+.schema-node .t2 { font: 600 15px Roboto, system-ui, sans-serif; fill: var(--primary); }
+table.linked { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.linked th, table.linked td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--outline-variant, var(--outline)); vertical-align: top; }
+table.linked th { font-weight: 500; color: var(--on-surface-variant); white-space: nowrap; }
+.card.flash { outline: 2px solid var(--primary); transition: outline .3s; }
