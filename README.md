@@ -7,6 +7,35 @@ This repo turns that bundle into a dashboard and an API whose responses you shap
 
 ![Map](docs/screenshots/map-desktop.png)
 
+## Товчоор (for the judges)
+
+**Асуудал:** газрын олголт бол Монголд авлигын хамгийн өндөр эрсдэлтэй салбаруудын нэг. Шийдвэр нь олон
+системд тархсан, хэн ч бүгдийг нь зэрэг хардаггүй.
+**Шийдэл:** нээлттэй өгөгдлийг өдөр бүр татаж, сум/дүүрэг бүрийг өөрийн түүх болон бусад сумтай харьцуулж,
+ердийн бус хэв маягийг (дохио) эрт илрүүлнэ. Дохио бүр энгийн монгол хэлээр тайлбарлагдаж, юуг шалгах,
+ямар мэдээлэл хүсэх албан бичгийн төслийг дагуулна. **Дохио бол нотолгоо биш** — шалгах газрыг заана.
+
+| Дохио | Юуг хэмжинэ |
+|---|---|
+| S1, S2 | Газар олголтын огцом өсөлт; сонгуулийн өмнөх олголт |
+| S3, S11a | Тусгай хамгаалалттай газарт шинэ нэгж талбар / ашигт малтмалын лиценз |
+| S4 | Улсын хөрөнгө оруулалтын төслийн ойролцоо газрыг төслөөс өмнө авсан |
+| S7, S9, S13 | Хуваалт, зориулалтын зөрүү; ижил хэмжээтэй том багц; зориулалтыг өндөр үнэтэй болгосон |
+| S8, S11b | Эрсдэлтэй (хоригтой, татан буугдсан) гүйцэтгэгч, лиценз эзэмшигч компани |
+| S10a, S12 | Газар зохион байгуулалтын төлөвлөгөөтэй зөрчилдсөн олголт; хоосон газарт шинэ бөөгнөрөл |
+| S14–S16 | Шийдвэр өргөдлөөс өмнө; «нэг удаа үнэгүй»-г давтан; дуудлага худалдаагүй олголт (egazar шийдвэр) |
+| S17 | Хариуцсан мэргэжилтний бусдаас ялгарах хэв маяг |
+| S18a–c | Газрын цахим бирж: ганц оролцогч; бүртгүүлсэн ч санал өгөөгүй; үргэлж ялагддаг «хамтрагч» дугаар |
+
+**Өгөгдлийн эх сурвалж (бүгд нийтэд нээлттэй):** egazar.gov.mn (кадастр, нэгж талбарын шийдвэр, ГЗБТ, хамгаалалтын бүс),
+mle.mn (газрын цахим биржийн дуудлага худалдаа, үнийн санал), publicinvestment.gov.mn (улсын хөрөнгө оруулалтын төсөл,
+гүйцэтгэгч), opendata.gov.mn (хуулийн этгээдийн бүртгэл, ашигт малтмалын тусгай зөвшөөрөл), сонгуулийн огноо.
+**Хувийн мэдээлэл:** иргэний нэр, регистр хэзээ ч гарахгүй (backend-д шүүгдэж, үлдвэл bundle татгалзагдана). Компанийн нэр,
+7 оронтой регистр, шийдвэр дээр нэр нь бичигдсэн албан тушаалтан харагдана. Биржийн оролцогчдыг биржийн өөрийн дугаараар
+харуулна — хэн болохыг тодорхойлохгүй.
+**Технологи:** Python, pandas, DuckDB (spatial) + Parquet, Shapely, NetworkX (backend); стандарт `http.server` + DuckDB, Leaflet,
+cosmos.gl (энэ репо). AI/LLM үйлчилгээ ашиглаагүй — бүх дохио ил тод статистик (robust z, binomial тест).
+
 ## Quick start (1 command, no token)
 
 Requirements: Python 3.10+ (3.13 recommended) and git. Node is optional (only for the JS syntax check).
@@ -26,7 +55,7 @@ publishes, so **`git pull` is how you get new data**. No `.env`, no Hugging Face
 ```
  backend: Nonsense727/hack-the-system                 web: Nonsense727/hack-the-system-web (this repo)
  ┌───────────────────────────────────────┐            ┌──────────────────────────────────────────┐
- │ crawlers -> signals S1..S13 -> risk    │            │ data/v1/  committed bundle (CI refreshes) │
+ │ crawlers -> signals S1..S18 -> risk    │            │ data/v1/  committed bundle (CI refreshes) │
  │ ew/api/contract.py  (column allowlist) │            │ server/   dashboard + /api/v1 query API   │
  │ make api-publish ───────────┐          │            │ queries/  one .sql file = one endpoint    │
  └─────────────────────────────┼──────────┘            │ web/      the dashboard (Leaflet, cosmos) │
@@ -99,10 +128,10 @@ The live reference with every column is at **`/api/v1/docs`** (generated from th
 | `/api/v1/datasets/<name>` | rows of a dataset (see parameters above) |
 | `/api/v1/queries`, `/api/v1/queries/<name>` | list / run SQL query files |
 | `/api/v1/files/<name>` | `boundaries.geojson`, `graph.json`, `texts.json`, `alignment.json` |
-| `/api/catalog`, `/api/period`, `/api/detail`, `/api/flags`, `/api/cells`, `/api/checks`, `/api/alerts`, `/api/graph`, `/api/boundaries` | shapes used by the bundled dashboard |
+| `/api/catalog`, `/api/period`, `/api/detail`, `/api/flags`, `/api/cells`, `/api/checks`, `/api/alerts`, `/api/graph`, `/api/boundaries`, `/api/officers?au2=`, `/api/auctions?au2=` | shapes used by the bundled dashboard |
 
 Datasets in v1: `places`, `risk`, `explanations`, `stability`, `alerts`, `alerts_live`, `checks`, `signals`,
-`flags`, `cells`. Codes: `au2` is the 5-digit soum/district code (join key), periods are `YYYY` or `YYYY-MM`.
+`flags`, `cells`, `parcel_details`, `officers`, `auctions`, `auction_pairs`. Codes: `au2` is the 5-digit soum/district code (join key), periods are `YYYY` or `YYYY-MM`.
 A risk score means "unusual compared with history and peers", never proof of wrongdoing; the UI must keep
 the caveats.
 
