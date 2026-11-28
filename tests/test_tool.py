@@ -41,7 +41,7 @@ def test_tool_input_validation(client, pilot):
 def test_areas_lists_pilot_areas(client, pilot):
     data = client.json("/api/tool/areas")
     assert [a["au2"] for a in data["areas"]] == ["01101", "04101"]
-    assert data["datasets"] == {"cadastre": False, "hom": False}
+    assert data["datasets"] == {"cadastre": False, "hom": False, "geom": False}
     assert all(a["current_parcels"] is None for a in data["areas"])     # no cadastre in this bundle
     assert [e["date"] for e in data["elections"]] == sorted(e["date"] for e in data["elections"])
 
@@ -53,7 +53,7 @@ def test_parcel_from_flags_and_not_found(client):
     text = json.dumps(p, ensure_ascii=False)
     assert "owner_name" not in text and "owner_register" not in text
     assert client.json("/api/tool/parcel?id=99999999") == {"found": False, "parcel_id": "99999999",
-                                                          "datasets": {"cadastre": False, "hom": False}}
+                                                          "datasets": {"cadastre": False, "hom": False, "geom": False}}
 
 
 def test_index_unit_graph_in_counts_mode(client, pilot):
@@ -124,3 +124,60 @@ def test_egazar_fields_never_return_owner_names():
     text = json.dumps(fields, ensure_ascii=False)
     assert "Б.Бат" not in text and "УБ12" not in text
     assert EF.parse(None) == {} and EF.parse("") == {}
+
+
+def test_polygon_contains_handles_holes_and_multipolygons():
+    square = {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]],
+                                                 [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]]}
+    assert T.polygon_contains(square, 1, 1) and not T.polygon_contains(square, 5, 5) and not T.polygon_contains(square, 11, 5)
+    multi = {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[5, 5], [7, 5], [7, 7], [5, 7], [5, 5]]]]}
+    assert T.polygon_contains(multi, 6, 6) and not T.polygon_contains(multi, 3, 3)
+
+
+def test_point_lookup_validates_and_answers_without_polygons(client):
+    assert client.json("/api/tool/point?lat=10&lon=106.9", 400)["error_key"] == "error.point"
+    assert client.json("/api/tool/point?lat=abc&lon=106.9", 400)["error_key"] == "error.point"
+    p = client.json("/api/tool/point?lat=47.9176&lon=106.9822")
+    assert p["inside"] == [] and p["near"] == [] and p["snapshot"] == {} and p["datasets"]["geom"] is False
+
+
+def _post(client, path, body):
+    import urllib.request
+    request = urllib.request.Request(client.base + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def test_saved_points_with_phone_and_pin(client, tmp_path, monkeypatch):
+    import urllib.error  # noqa: F401 — used by _post
+    monkeypatch.setenv("EW_STATE_DIR", str(tmp_path))
+    status, data = _post(client, "/api/tool/watch/list", {"phone": "99112233", "pin": "1234"})
+    assert status == 200 and data == {"known": False, "points": [], "storage": "local"}
+    status, data = _post(client, "/api/tool/watch/save", {"phone": "9911 2233", "pin": "1234", "lat": 47.9176,
+                                                          "lon": 106.9822, "label": "Миний газар", "applied_on": "2026-03-02"})
+    assert status == 200 and data["created"] and data["points"][0]["label"] == "Миний газар"
+    assert "99112233" not in (tmp_path / "watch.sqlite").read_bytes().decode("latin-1")    # phone never stored
+    assert _post(client, "/api/tool/watch/save", {"phone": "123", "pin": "1234", "lat": 47.9, "lon": 106.9})[0] == 400
+    status, data2 = _post(client, "/api/tool/watch/save", {"phone": "88001122", "lat": 47.9, "lon": 106.9})   # no PIN -> 0000
+    assert status == 200 and _post(client, "/api/tool/watch/list", {"phone": "88001122", "pin": "0000"})[1]["known"]
+    for _ in range(5):
+        assert _post(client, "/api/tool/watch/list", {"phone": "99112233", "pin": "0000"})[0] == 401
+    assert _post(client, "/api/tool/watch/list", {"phone": "99112233", "pin": "1234"})[0] == 429      # locked
+    from server import watch as W
+    with W._connect() as db:
+        db.execute("UPDATE users SET locked_until = 0")
+    status, data = _post(client, "/api/tool/watch/delete", {"phone": "99112233", "pin": "1234", "id": data["points"][0]["id"]})
+    assert status == 200 and data["points"] == []
+
+
+def test_snapshot_changes():
+    from server import watch as W
+    before = {"1": {"is_current": True, "app_status": "Өргөдөл хүлээн авч бүртгэсэн"}, "2": {"is_current": True}}
+    after = {"1": {"is_current": True, "app_status": "Захирамж/Тушаалын төсөлд явуулах"}, "3": {"is_current": True}}
+    kinds = {c["parcel_id"]: c["kind"] for c in W.changes(before, after)}
+    assert kinds == {"1": "status", "3": "new", "2": "gone"}
+    assert W.changes(after, after) == []

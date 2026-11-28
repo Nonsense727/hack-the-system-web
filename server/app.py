@@ -22,6 +22,7 @@ from server import hf as HF
 from server import live as L
 from server import query as Q
 from server import tool as T
+from server import watch as W
 from server.i18n import WEB, index_page, messages, tool_page, ui
 
 # Root URLs used by web/index.html for vendored libraries.
@@ -72,8 +73,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(status, {"error": ui(key), "error_key": key})
 
     def do_POST(self):
-        """Only one write route: a crawl kit's gzipped result shard (server/hf.py upload)."""
+        """Write routes: saved points of the land tool (server/watch.py) and a crawl kit's result shard (server/hf.py)."""
         url = urlsplit(self.path)
+        if url.path.startswith("/api/tool/watch/"):
+            return self.tool_watch(url.path.removeprefix("/api/tool/watch/"))
         if url.path != "/api/hf/upload":
             return self.reply(404, {"error": "not found"})
         private = "no-store, private"
@@ -98,6 +101,51 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001
             print(f"upload error: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             return self.reply(502, {"error": "upload to Hugging Face failed; the kit keeps the file and retries"}, cache=private)
+
+    def tool_watch(self, action):
+        """Saved points: list | save | seen | delete. JSON body {phone, pin, ...}; answers never echo the phone."""
+        private = "no-store, private"
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 4096:
+                return self.reply(413, {"error": "too large"}, cache=private)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise W.BadInput("body")
+            if action not in ("list", "save", "seen", "delete"):
+                return self.reply(404, {"error": "not found"}, cache=private)
+            key, created = W.open_account(body.get("phone"), body.get("pin"), create=action == "save")
+            if action == "save":
+                lat, lon = _coordinate(body.get("lat"), body.get("lon"))
+                with D.connect() as db:
+                    snap = T.point(db, lat, lon)["snapshot"]
+                W.save_point(key, lat, lon, body.get("label"), body.get("applied_on") or None, snap)
+            elif not W.known(key):
+                return self.reply(200, {"known": False, "points": [], "storage": W.storage()}, cache=private)
+            elif action in ("seen", "delete"):
+                point_id = int(body.get("id") or 0)
+                if action == "delete":
+                    W.delete_point(key, point_id)
+                else:
+                    match = next((p for p in W.points(key) if p["id"] == point_id), None)
+                    if match:
+                        with D.connect() as db:
+                            W.mark_seen(key, point_id, T.point(db, match["lat"], match["lon"])["snapshot"])
+            listed = []
+            with D.connect() as db:
+                for saved in W.points(key):
+                    now = T.point(db, saved["lat"], saved["lon"])
+                    listed.append({k: saved[k] for k in ("id", "lat", "lon", "label", "applied_on", "created_at", "seen_at")}
+                                  | {"place": now["place"], "parcels": len(now["inside"]),
+                                     "changes": W.changes(saved["snapshot"], now["snapshot"])})
+            return self.reply(200, {"known": True, "created": created, "points": listed, "storage": W.storage()},
+                              cache=private)
+        except (W.BadInput, ValueError, TypeError) as error:
+            return self.reply(400, {"error": ui("error.watch"), "error_key": "error.watch", "field": str(error)}, cache=private)
+        except W.WrongPin:
+            return self.reply(401, {"error": ui("error.pin"), "error_key": "error.pin"}, cache=private)
+        except W.Locked:
+            return self.reply(429, {"error": ui("error.locked"), "error_key": "error.locked"}, cache=private)
 
     def do_OPTIONS(self):  # CORS preflight from a local dev server
         self.send_response(204)
@@ -248,8 +296,14 @@ class Handler(BaseHTTPRequestHandler):
     def api_tool(self, action, params):
         """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
         one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
-        if action not in ("areas", "parcel", "officer", "index", "unit", "graph"):
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point"):
             return self.dashboard_error(404, "error.page")
+        if action == "point":
+            try:
+                lat, lon = _coordinate(one("lat"), one("lon"))
+            except ValueError:
+                return self.dashboard_error(400, "error.point")
+            return self.snapshot(f"tool-point-{lat}-{lon}", lambda: _with(T.point, lat, lon))
         if action == "areas":
             return self.snapshot("tool-areas", lambda: _with(T.areas))
         if action == "parcel":
@@ -309,6 +363,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, Q.to_csv(payload), "text/csv; charset=utf-8")
             return self.reply(200, payload)
         raise Q.NotFound(f"no route {path} — see /api/v1/docs")
+
+
+def _coordinate(lat, lon) -> tuple[float, float]:
+    """Latitude/longitude inside Mongolia's bounding box, rounded to 6 decimals (about 0.1 m)."""
+    lat, lon = round(float(lat), 6), round(float(lon), 6)
+    low_lat, high_lat, low_lon, high_lon = T.PILOT_BOX
+    if not (low_lat <= lat <= high_lat and low_lon <= lon <= high_lon):
+        raise ValueError("outside Mongolia")
+    return lat, lon
 
 
 def _with(function, *args):
