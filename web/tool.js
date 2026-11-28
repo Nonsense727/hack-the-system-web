@@ -886,19 +886,39 @@ async function officerPage(token, au2, name) {
   const o = await api(`/api/tool/officer?au2=${encodeURIComponent(au2)}&name=${encodeURIComponent(name)}`);
   if (!o.found) return paint(token, back("#/citizen"), h("p", {class: "note", text: t("op.notFound")}));
   const prof = o.profile || {}, peers = o.peer_median || {};
-  const metrics = [["parcels", "n"], ["active_days", "n"], ["max_parcels_day", "n"], ["before_app_share", "p"],
-    ["noncompetitive_share", "p"], ["flagged_share", "p"], ["high_value_share", "p"]];
-  const compare = h("div", null, metrics.map(([m, kind]) => {
-    const value = prof[m], peer = peers[m];
-    const top = Math.max(Number(value) || 0, Number(peer) || 0) * 1.2 || 1;
-    const fmt = v => kind === "p" ? share(v) : num(v);
-    return h("div", {class: "comp-row"},
-      h("span", {class: "label", text: t("metric." + m)}),
-      h("div", {class: "meter", "data-tip": `${t("metric." + m)}: ${fmt(value)}\n${t("op.peerNote", {n: o.peers})} ${fmt(peer)}`},
-        h("i", {style: {width: `${Math.min(100, ((Number(value) || 0) / top) * 100)}%`}}),
-        Number.isFinite(peer) ? h("b", {style: {left: `calc(${Math.min(100, (peer / top) * 100)}% - 1px)`}}) : null),
-      h("span", {class: "vals"}, h("span", {class: "num", text: fmt(value)}), h("span", {class: "num", text: "≈ " + fmt(peer)})));
-  }), h("p", {class: "small muted", style: {marginTop: "8px"}, text: o.peers ? t("op.peerNote", {n: o.peers}) : t("op.noPeers")}));
+  const metrics = [["parcels", "n", false], ["active_days", "n", false], ["max_parcels_day", "n", true], ["before_app_share", "p", true],
+    ["noncompetitive_share", "p", true], ["flagged_share", "p", true], ["high_value_share", "p", true]];
+  const compare = h("div", null, h("p", {class: "small muted", style: {marginBottom: "8px"}, text: t("peer.intro", {n: num(o.peers)})}),
+    metrics.map(([m, kind, risky]) => {
+      const value = Number(prof[m]), peers = (o.peer_values || {})[m] || [], med = Number((o.peer_median || {})[m]);
+      if (!Number.isFinite(value)) return null;
+      const fmt = v => kind === "p" ? share(v) : num(v);
+      const n = peers.length + 1;
+      const above = peers.filter(v => v > value).length, equal = peers.filter(v => v === value).length;
+      const rank = above + 1, pct = peers.length ? (peers.length - above - equal / 2) / peers.length : 0.5;
+      let diff = t("peer.similar");
+      if (kind === "n" && med > 0) {
+        const ratio = value / med;
+        if (ratio >= 1.5) diff = t("peer.times", {x: num(ratio, ratio < 10 ? 1 : 0)});
+        else if (ratio <= 1 / 1.5) diff = t("peer.timesLess", {x: num(1 / Math.max(ratio, 0.001), 1)});
+      } else if (kind === "p" && Number.isFinite(med) && Math.abs(value - med) >= 0.02) {
+        diff = t("peer.points", {sign: value > med ? "+" : "−", x: num(Math.abs(value - med) * 100)});
+      }
+      const top = risky && pct >= 0.9 && value > med;
+      const pos = x => `${(Math.min(1, Math.max(0, x)) * 100).toFixed(1)}%`;
+      return h("div", {class: "peer-row"},
+        h("div", null, h("strong", {text: t("metric." + m)}), h("div", {class: "small muted", text: t("peerDesc." + m)})),
+        h("div", {class: "peer-figs"}, h("span", {class: "peer-value num", text: fmt(value)}),
+          h("span", {class: "small muted", text: t("peer.median", {v: Number.isFinite(med) ? fmt(med) : "—"})}),
+          h("span", {class: top ? "badge warn" : "badge plain", text: diff}), top ? h("span", {class: "badge warn", text: t("peer.top")}) : null),
+        h("div", {class: "peer-strip", role: "img", "aria-label": t("peer.rank", {n: num(n), r: num(rank)})},
+          h("span", {class: "peer-track"}),
+          peers.map((v, i) => h("span", {class: "peer-dot", style: {left: pos(peers.length > 1 ? i / (peers.length - 1) : 0.5)}, "data-tip": fmt(v)})),
+          h("span", {class: "peer-median", style: {left: "50%"}}),
+          h("span", {class: "peer-me", style: {left: pos(pct)}, "data-tip": `${o.name}: ${fmt(value)}`})),
+        h("div", {class: "peer-axis small muted"}, h("span", {text: t("peer.low")}),
+          h("span", {style: {fontWeight: 500, color: "var(--on-surface)"}, text: t("peer.rank", {n: num(n), r: num(rank)})}), h("span", {text: t("peer.high")})));
+    }));
   const years = Object.entries(o.by_year || {});
   const maxYear = Math.max(1, ...years.map(([, v]) => v));
   const yearChart = years.length ? h("div", null,
@@ -924,7 +944,7 @@ async function officerPage(token, au2, name) {
     h("p", {class: "note", style: {marginBottom: "16px"}, text: t("op.coverage", {crawled: num(o.coverage.area_crawled), n: num(o.coverage.officer_parcels)})}),
     h("div", {class: "split"},
       h("div", {class: "stack"},
-        card(t("op.compare"), compare),
+        card(t("peer.title"), compare),
         card(`${t("op.byStatus")}: ${t("status.progress")}, ${t("status.refused")}`, active.length ? table(active) : h("p", {class: "small muted", text: t("value.missing")})),
         card(t("op.decisions"), table(all), o.decisions.length > all.length ? h("p", {class: "small muted", text: t("op.more", {n: num(o.decisions.length - all.length)})}) : null)),
       h("div", {class: "stack"},

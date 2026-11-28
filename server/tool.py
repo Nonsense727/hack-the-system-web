@@ -317,10 +317,11 @@ def officer(db, au2: str, name: str) -> dict:
             by_year[year] = by_year.get(year, 0) + 1
     peers = _rows(db, f"SELECT {', '.join(OFFICER_METRICS)} FROM officers WHERE au2 = ? AND officer <> ? AND parcels >= 5",
                   [au2, name])
-    peer_median = {}
+    peer_median, peer_values = {}, {}
     for metric in OFFICER_METRICS:
         values = [r[metric] for r in peers if isinstance(r.get(metric), (int, float))]
         peer_median[metric] = median(values) if values else None
+        peer_values[metric] = sorted(values)          # the distribution, without names
     place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) or {}
     crawled = db.execute("SELECT count(*) FROM parcel_details WHERE au2 = ?", [au2]).fetchone()[0]
     current = db.execute("SELECT count(*) FILTER (WHERE is_current) FROM cadastre_parcels WHERE au2 = ?",
@@ -333,7 +334,7 @@ def officer(db, au2: str, name: str) -> dict:
     return {"found": True, "name": name, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
             "violations": violations, "datasets": have, "profile": {k: (prof or {}).get(k) for k in (*OFFICER_METRICS, "busiest_day", "busiest_year",
                                                                            "first_decision", "last_decision")},
-            "peer_median": peer_median, "peers": len(peers),
+            "peer_median": peer_median, "peer_values": peer_values, "peers": len(peers),
             "companies": [c for c in companies if isinstance(c, dict) and company_name(c.get("name"))],
             "by_status": by_status, "by_year": dict(sorted(by_year.items())), "decisions": decisions[:300],
             "hom": hom_candidates(db, name, au2, have),

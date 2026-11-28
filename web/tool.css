@@ -331,3 +331,16 @@ table.clickable tbody tr:hover, table.clickable tbody tr:focus-visible { backgro
 .table-grid .card { min-width: 0; }
 table.linked td { font-variant-numeric: tabular-nums; }
 table.linked tbody tr:hover { background: var(--surface-container); }
+
+/* peer comparison: rank strip (each dot one officer, accent dot this officer, tick the median) */
+.peer-row { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--outline-variant); }
+.peer-row:last-child { border-bottom: 0; }
+.peer-figs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+.peer-value { font-size: var(--fs-l); font-weight: 500; }
+.peer-strip { position: relative; height: 24px; margin: 4px 7px 0; }
+.peer-track { position: absolute; left: 0; right: 0; top: 11px; height: 2px; background: var(--outline-variant); border-radius: 1px; }
+.peer-dot { position: absolute; top: 8px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--outline); opacity: .7; }
+.peer-median { position: absolute; top: 2px; width: 2px; height: 20px; margin-left: -1px; background: var(--on-surface-variant); }
+.peer-me { position: absolute; top: 3px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--accent);
+  border: 2px solid var(--surface-lowest); box-shadow: 0 0 0 1px var(--accent); }
+.peer-axis { display: flex; justify-content: space-between; }
