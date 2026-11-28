@@ -24,6 +24,7 @@ from server import live as L
 from server import query as Q
 from server import tool as T
 from server import tool_network as TN
+from server import findings as FD
 from server import watch as W
 from server.i18n import WEB, index_page, messages, tool_page, ui
 
@@ -328,8 +329,10 @@ class Handler(BaseHTTPRequestHandler):
     def api_tool(self, action, params):
         """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
         one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
-        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases", "network", "declarations", "entity", "entities"):
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases", "network", "declarations", "entity", "entities", "findings"):
             return self.dashboard_error(404, "error.page")
+        if action == "findings":
+            return self.snapshot("tool-findings", lambda: _with(FD.findings))
         if action == "entity":
             nid = one("id")[:160]
             if not nid or ":" not in nid:

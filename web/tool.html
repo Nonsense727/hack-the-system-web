@@ -16,6 +16,7 @@
   <script defer src="/leaflet.js"></script>
   <script defer src="/tool-graph.js"></script>
   <script defer src="/tool-network.js"></script>
+  <script defer src="/tool-journalist.js"></script>
   <script defer src="/tool.js"></script>
 </head>
 <body>
@@ -23,7 +24,7 @@
     <a class="brand" href="#/"><img src="/icon.svg" alt="" width="28" height="28"><span>{{tool.title}}</span></a>
     <nav class="tabs" aria-label="{{tool.nav.main}}">
       <a href="#/citizen" data-nav="citizen">{{tool.nav.citizen}}</a>
-      <a href="#/journalist" data-nav="journalist">{{tool.nav.journalist}}</a>
+      <a href="#/findings" data-nav="journalist">{{tool.nav.journalist}}</a>
     </nav>
     <button type="button" class="icon-btn" id="theme-toggle" aria-label="{{tool.theme.toggle}}" title="{{tool.theme.toggle}}">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
@@ -39,7 +40,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z"/></svg>
       <span>{{tool.nav.citizen}}</span>
     </a>
-    <a href="#/journalist" data-nav="journalist">
+    <a href="#/findings" data-nav="journalist">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13v4h3v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Zm2 2v12h11V6H6Zm2 2h7v3H8V8Zm0 5h7v1.5H8V13Zm0 3h5v1.5H8V16Z"/></svg>
       <span>{{tool.nav.journalist}}</span>
     </a>

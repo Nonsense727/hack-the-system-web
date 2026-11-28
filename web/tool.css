@@ -286,3 +286,11 @@ table.linked { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 table.linked th, table.linked td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--outline-variant, var(--outline)); vertical-align: top; }
 table.linked th { font-weight: 500; color: var(--on-surface-variant); white-space: nowrap; }
 .card.flash { outline: 2px solid var(--primary); transition: outline .3s; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-container, transparent); }
+.stat strong { font-size: 22px; color: var(--primary); }
+.signal-row { padding-bottom: 10px; border-bottom: 1px solid var(--outline-variant, var(--outline)); }
+.signal-row p { margin: 4px 0; }
+details.check { border-bottom: 1px solid var(--outline-variant, var(--outline)); padding: 6px 0; }
+details.check summary { cursor: pointer; font-weight: 500; }
+pre.request { white-space: pre-wrap; font: 13px/1.5 Roboto, system-ui, sans-serif; background: var(--surface-container, transparent); padding: 10px 12px; border-radius: 10px; }
