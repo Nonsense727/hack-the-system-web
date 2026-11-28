@@ -27,13 +27,15 @@ function journalistNav(active) {
 async function findingsPage(token) {
   await catalog();
   const f = await api("/api/tool/findings");
+  const all = await api(`/api/period?period=${f.year}&view=published`).catch(() => []);
+  const provinces = typeof provinceSummary === "function" ? provinceSummary(all, placeOf) : [];
   const rows = f.rows || {};
   const stat = (label, value) => h("div", {class: "stat"}, h("strong", {text: num(value)}), h("span", {class: "small muted", text: label}));
+  const kpis = h("div", {class: "kpis"}, stat(t("r.f.soums"), Object.keys(CATALOG.places).length), stat(t("r.f.signals"), rows.signals || 0),
+    stat(t("r.f.details"), rows.parcel_details || 0), stat(t("r.f.cadastre"), rows.cadastre_parcels || 0),
+    stat(t("r.f.auctions"), rows.auctions || 0), stat(t("r.f.declarants"), f.declarants || 0));
+  const charts = typeof findingsCharts === "function" ? findingsCharts(f, provinces) : [];
   const cards = [
-    h("section", {class: "card"}, h("h2", {text: t("r.f.data")}),
-      h("div", {class: "stats"}, stat(t("r.f.soums"), Object.keys(CATALOG.places).length), stat(t("r.f.signals"), rows.signals || 0),
-        stat(t("r.f.details"), rows.parcel_details || 0), stat(t("r.f.cadastre"), rows.cadastre_parcels || 0),
-        stat(t("r.f.auctions"), rows.auctions || 0), stat(t("r.f.declarants"), f.declarants || 0))),
     h("section", {class: "card"}, h("h2", {text: t("r.f.top", {year: f.year})}),
       table2([t("r.c.rank"), t("r.c.place"), t("r.c.score"), t("r.c.signals")], f.top_risk.map((r, i) => [i + 1,
         h("a", {href: soumHref(r.au2, f.year)}, `${r.au2_name} (${r.au1_name})`), num(r.risk, 1), r.signals.map(signalName).join(", ")]))),
@@ -57,7 +59,9 @@ async function findingsPage(token) {
         r.position || "—", r.year, num((r.assets_change || 0) / 1e6, 1), num((r.income_cumulative || 0) / 1e6, 1)]))) : null,
   ];
   paint(token, h("section", {class: "page-head"}, h("div", null, h("h1", {text: t("r.f.title")}), h("p", {text: t("r.f.subtitle")}))),
-    journalistNav("findings"), h("div", {class: "stack"}, cards, h("p", {class: "small muted", text: t("disclaimerLong")})));
+    journalistNav("findings"), kpis, h("div", {class: "chart-grid"}, charts),
+    h("h2", {class: "section-title", text: t("r.d.tables")}), h("div", {class: "table-grid"}, cards),
+    h("p", {class: "small muted", text: t("disclaimerLong")}));
 }
 
 function table2(headers, rows) {
