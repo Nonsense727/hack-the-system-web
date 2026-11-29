@@ -1,0 +1,85 @@
+/* Source-16 registry page. Reuses the land tool's Material tokens (tool.css); adds only page layout. */
+
+.registry-hero { display: grid; gap: 12px; padding: 24px 0 8px; }
+.registry-hero h1 { font-size: clamp(24px, 4vw, 34px); line-height: 1.15; }
+.registry-hero p { max-width: 780px; color: var(--on-surface-variant); }
+.registry-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.registry-badges .badge { background: var(--surface-container); color: var(--on-surface-variant); }
+.registry-badges .badge::before { display: none; }
+
+.registry-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0 8px; }
+.registry-kpis .stat { background: var(--surface-lowest); border: 1px solid var(--outline-variant); border-radius: var(--radius-l); padding: 14px 16px; }
+.registry-kpis .stat span { font-size: var(--fs-s); color: var(--on-surface-variant); }
+.registry-kpis .stat strong { font-size: 26px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.registry-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--outline-variant); margin: 20px 0 18px; }
+.registry-tabs button { border: 0; background: transparent; color: var(--on-surface-variant); padding: 10px 16px; cursor: pointer;
+  font-weight: 500; border-radius: 10px 10px 0 0; position: relative; }
+.registry-tabs button:hover { background: var(--surface-container); }
+.registry-tabs button[aria-selected="true"] { color: var(--primary); }
+.registry-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px;
+  background: var(--primary); border-radius: 3px 3px 0 0; }
+
+.registry-panel[hidden] { display: none !important; }
+.registry-panel > .section-title:first-child { margin-top: 0; }
+
+.registry-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 16px; }
+.registry-chart-card { min-width: 0; }
+.registry-chart-card h2 { margin-bottom: 2px; }
+.registry-chart-card .chart-note { margin-bottom: 8px; color: var(--on-surface-variant); font-size: var(--fs-s); }
+.registry-chart { width: 100%; height: 300px; }
+.registry-chart.tall { height: 360px; }
+.registry-chart-empty { display: grid; place-items: center; height: 160px; color: var(--on-surface-variant); font-size: var(--fs-s); }
+
+.registry-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }
+.registry-toolbar .field { flex: 1 1 240px; }
+.registry-toolbar label { display: grid; gap: 4px; font-size: var(--fs-s); color: var(--on-surface-variant); }
+.registry-toolbar select { height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline);
+  background: var(--surface-lowest); min-width: 150px; }
+.registry-toolbar .btn { height: 44px; }
+
+.registry-table-wrap { overflow-x: auto; }
+.registry-table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 20px; }
+.registry-table th { text-align: left; font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px;
+  border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
+.registry-table td { padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); vertical-align: top; }
+.registry-table tr:last-child td { border-bottom: 0; }
+.registry-table td.num, .registry-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.registry-table tbody tr.clickable { cursor: pointer; }
+.registry-table tbody tr.clickable:hover, .registry-table tbody tr.clickable:focus-visible { background: var(--surface-container); }
+.registry-table .name { font-weight: 500; max-width: 360px; overflow-wrap: anywhere; }
+.registry-table .muted { color: var(--on-surface-variant); }
+
+.registry-detail { margin-top: 16px; }
+.registry-detail-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.registry-detail-head h2 { margin: 0; }
+.registry-detail-head p { color: var(--on-surface-variant); }
+.registry-detail .kv { grid-template-columns: minmax(150px, 30%) 1fr; }
+.registry-detail .kv dd { font-weight: 400; }
+
+.registry-share-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.registry-share-kpis .stat { background: var(--surface-container); border-radius: var(--radius-l); padding: 14px 16px; }
+.registry-share-kpis .stat span { display: block; font-size: var(--fs-s); color: var(--on-surface-variant); }
+.registry-share-kpis .stat strong { font-size: 24px; line-height: 30px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.registry-notes { display: grid; gap: 10px; }
+.registry-notes p { color: var(--on-surface-variant); }
+.registry-notes code { background: var(--surface-container); padding: 1px 5px; border-radius: 4px; }
+
+.registry-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.registry-empty { padding: 24px 0; color: var(--on-surface-variant); }
+
+@media (max-width: 640px) {
+  .registry-chart { height: 260px; }
+  .registry-kpis .stat strong { font-size: 22px; }
+}
+
+/* form controls (tool.css styles only range/search inside its own patterns) */
+.registry-toolbar input[type="search"], .registry-toolbar select {
+  height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline);
+  background: var(--surface-lowest); font-size: var(--fs-s); min-width: 160px; width: 100%;
+}
+.registry-toolbar input[type="search"]::placeholder { color: var(--on-surface-variant); }
+.registry-toolbar .btn { border: 1px solid var(--outline-variant); background: var(--surface-lowest); color: var(--on-surface); }
+.registry-toolbar .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.registry-toolbar .btn[disabled] { opacity: .45; cursor: not-allowed; }

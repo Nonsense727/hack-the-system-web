@@ -26,7 +26,7 @@ from server import tool as T
 from server import tool_network as TN
 from server import findings as FD
 from server import watch as W
-from server.i18n import WEB, index_page, messages, tool_page, ui
+from server.i18n import WEB, index_page, messages, registry_page, tool_page, ui
 
 # Root URLs used by web/index.html for vendored libraries.
 ALIASES = {"/cosmos-3.6.1.min.js": "vendor/cosmos-3.6.1/cosmos.min.js", "/leaflet.js": "vendor/leaflet/leaflet.js",
@@ -218,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
     def static(self, path):
         if path == "/":
             return self.reply(200, tool_page(), "text/html; charset=utf-8")
+        if path in ("/registry", "/registry/", "/registry.html"):
+            return self.reply(200, registry_page(), "text/html; charset=utf-8")
         if path in ("/dashboard", "/dashboard/"):
             return self.reply(200, index_page(), "text/html; charset=utf-8")
         if path == "/i18n/mn.json":
