@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="mn" data-theme="orange">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{registry.title}}</title>
+  <meta name="description" content="{{registry.tagline}}">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/tool.css">
+  <link rel="stylesheet" href="/registry.css">
+  <script id="mn-messages" type="application/json">{{messages}}</script>
+  <script>try { var saved = localStorage.getItem("gazar-theme"); if (saved === "blue" || saved === "orange") document.documentElement.dataset.theme = saved; } catch (e) {}</script>
+  <script defer src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script defer src="/registry.js"></script>
+</head>
+<body>
+  <header class="top-bar">
+    <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28"><span>{{tool.title}}</span></a>
+    <nav class="tabs" aria-label="{{tool.nav.main}}">
+      <a href="/">{{tool.nav.citizen}}</a>
+      <a href="/#/findings">{{tool.nav.journalist}}</a>
+      <a href="/registry" aria-current="page">{{tool.nav.registry}}</a>
+    </nav>
+    <button type="button" class="icon-btn" id="theme-toggle" aria-label="{{tool.theme.toggle}}" title="{{tool.theme.toggle}}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
+    </button>
+  </header>
+  <main id="view" tabindex="-1" aria-live="polite"></main>
+  <footer class="foot">
+    <p class="disclaimer">{{tool.disclaimer}}</p>
+    <p><a href="/dashboard">{{tool.dashboard}}</a> · <span id="data-date"></span></p>
+  </footer>
+  <nav class="bottom-nav" aria-label="{{tool.nav.main}}">
+    <a href="/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z"/></svg>
+      <span>{{tool.nav.citizen}}</span>
+    </a>
+    <a href="/#/findings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13v4h3v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Zm2 2v12h11V6H6Zm2 2h7v3H8V8Zm0 5h7v1.5H8V13Zm0 3h5v1.5H8V16Z"/></svg>
+      <span>{{tool.nav.journalist}}</span>
+    </a>
+    <a href="/registry" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4V3Zm2 2v14h12V5H6Zm2 2h8v2H8V7Zm0 4h8v2H8v-2Zm0 4h5v2H8v-2Z"/></svg>
+      <span>{{tool.nav.registry}}</span>
+    </a>
+  </nav>
+</body>
+</html>

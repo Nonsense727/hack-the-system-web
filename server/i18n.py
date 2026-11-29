@@ -40,6 +40,11 @@ def tool_page() -> bytes:
     return render("tool.html")
 
 
+def registry_page() -> bytes:
+    """The source-16 registry dashboard (served at /registry)."""
+    return render("registry.html")
+
+
 def render(template_name: str) -> bytes:
     words = messages()
     # Translations stay plain text in HTML and cannot close the JSON script element.

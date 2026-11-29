@@ -1,8 +1,8 @@
 {
  "version": "v1",
- "generated_at": "2026-11-28T06:01:27+00:00",
+ "generated_at": "2026-11-29T14:00:25+00:00",
  "backend_commit": "c3b28537d821f50310c94b4b61b87c9c9aea560f",
- "backend_dirty": false,
+ "backend_dirty": true,
  "rows": {
   "places": 339,
   "risk": 4806,
@@ -20,7 +20,11 @@
   "auction_pairs": 14,
   "cadastre_parcels": 134320,
   "officer_hom": 555,
-  "hom_declarations": 88
+  "hom_declarations": 88,
+  "registry_tables": 23,
+  "registry_entities": 353583,
+  "registry_stats": 652,
+  "registry_shares": 222687
  },
  "files": {
   "alerts.parquet": {
@@ -69,11 +73,11 @@
   },
   "graph.json": {
    "bytes": 2150506,
-   "sha256": "0b952553167fb2a1187796cc1b0e9366d0d4c9cf12c02d6f812ce7df1b44e362"
+   "sha256": "1d86ce8a881cf54ac8554ee697e4d561131467508baa19baead4dd64e8005e3f"
   },
   "hom_declarations.parquet": {
-   "bytes": 15260,
-   "sha256": "6fee41dd64ccba821a80edd5bdd91a96b28aa2c3e4485edf1fbfe27d8e5ff01f"
+   "bytes": 15252,
+   "sha256": "b1721119e0c578c76cc16a3bd9d328236e2f515c265037b6ee185f04cd9d1cc9"
   },
   "officer_hom.parquet": {
    "bytes": 20380,
@@ -91,13 +95,29 @@
    "bytes": 3963,
    "sha256": "8600c88eaaf0b0b45caa9cb7161d1f5ea03efb258008b9488614565d41c38115"
   },
+  "registry_entities.parquet": {
+   "bytes": 8405540,
+   "sha256": "62b8d0c60274be10b34517424f04b3b09db6ac2369295a7e848d6518c5043b8b"
+  },
+  "registry_shares.parquet": {
+   "bytes": 9211218,
+   "sha256": "06ceaba9137fd052422ec599b93ef989d4fa2beb963dec9e04f489054805e249"
+  },
+  "registry_stats.parquet": {
+   "bytes": 8684,
+   "sha256": "f6c6c8b392e483ff8f5d687327fd57c64fab7c5c5ae1e5fdb18a4716d508966a"
+  },
+  "registry_tables.parquet": {
+   "bytes": 3806,
+   "sha256": "5a1c60a2c208176a6f5511648d3134b3c38795ca9fe58aad83ba3bb78d1f88e5"
+  },
   "risk.parquet": {
    "bytes": 487367,
    "sha256": "5f035262ad6b59321479bb21a7e6b8ca1499d13ba03174dc3a9d3644e8fdc5a9"
   },
   "schema.json": {
-   "bytes": 34198,
-   "sha256": "7c8dc6ae012e6e003cc311e2c043544ade4738e7876c505ab7f168bc9c7842c3"
+   "bytes": 42506,
+   "sha256": "de0289259d0e6defba7477249b5d741a0079e871177dfa8d3dca6335a8e888ad"
   },
   "signals.parquet": {
    "bytes": 3194604,

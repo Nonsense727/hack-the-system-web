@@ -1292,6 +1292,310 @@
      "description": "Declarant + family income summed from the first reported year (₮)"
     }
    ]
+  },
+  "registry_tables": {
+   "file": "registry_tables.parquet",
+   "description": "Source 16 (УБЕГ, opendata.burtgel.gov.mn) table inventory: every one of the 23 bulk CSVs, its row count, size, column count, average fill rate and whether it matches the portal's own stats. Snapshot 2026-11-26; BODS 0.4, CC BY 4.0.",
+   "columns": [
+    {
+     "name": "table_name",
+     "type": "VARCHAR",
+     "description": "Source CSV name without .csv"
+    },
+    {
+     "name": "label_mn",
+     "type": "VARCHAR",
+     "description": "Mongolian table label"
+    },
+    {
+     "name": "description_mn",
+     "type": "VARCHAR",
+     "description": "What the table contains (Mongolian)"
+    },
+    {
+     "name": "rows",
+     "type": "BIGINT",
+     "description": "Rows in the downloaded CSV"
+    },
+    {
+     "name": "columns",
+     "type": "BIGINT",
+     "description": "Columns in the CSV"
+    },
+    {
+     "name": "bytes",
+     "type": "BIGINT",
+     "description": "CSV size in bytes"
+    },
+    {
+     "name": "fill_rate",
+     "type": "DOUBLE",
+     "description": "Average share of non-empty cells across columns"
+    },
+    {
+     "name": "stats_rows",
+     "type": "BIGINT",
+     "description": "Row count the portal's /api/v1/stats reported at the same time"
+    },
+    {
+     "name": "rows_match",
+     "type": "BOOLEAN",
+     "description": "True if rows equals stats_rows"
+    },
+    {
+     "name": "kind",
+     "type": "VARCHAR",
+     "description": "core | event | lookup"
+    },
+    {
+     "name": "sort_order",
+     "type": "BIGINT",
+     "description": "Display order (core, event, lookup)"
+    }
+   ]
+  },
+  "registry_entities": {
+   "file": "registry_entities.parquet",
+   "description": "One row per legal entity in source 16 (353,708), with registry fields and counts of its BODS interests, shareholdings, beneficial owners, officers, bans, activities, branches and latest capital. Company names and 7-digit register numbers are public; no person names or citizen register numbers are included.",
+   "columns": [
+    {
+     "name": "entity_id",
+     "type": "VARCHAR",
+     "description": "BODS record id (mn-le-...)"
+    },
+    {
+     "name": "company_register",
+     "type": "VARCHAR",
+     "description": "Company register number as published (public; 7 digits for domestic companies)"
+    },
+    {
+     "name": "state_register",
+     "type": "VARCHAR",
+     "description": "State registration number as published"
+    },
+    {
+     "name": "name",
+     "type": "VARCHAR",
+     "description": "Legal entity name (public)"
+    },
+    {
+     "name": "entity_type",
+     "type": "VARCHAR",
+     "description": "Entity type as published (ХХК, НҮТББ, ...)"
+    },
+    {
+     "name": "company_type",
+     "type": "VARCHAR",
+     "description": "Company type as published"
+    },
+    {
+     "name": "ownership_type",
+     "type": "VARCHAR",
+     "description": "Ownership type (private, state, foreign, ...)"
+    },
+    {
+     "name": "profit_type",
+     "type": "VARCHAR",
+     "description": "For-profit / not-for-profit"
+    },
+    {
+     "name": "status",
+     "type": "VARCHAR",
+     "description": "Registry status"
+    },
+    {
+     "name": "registry_unit",
+     "type": "VARCHAR",
+     "description": "Aimag/city registry unit"
+    },
+    {
+     "name": "jurisdiction",
+     "type": "VARCHAR",
+     "description": "Jurisdiction as published"
+    },
+    {
+     "name": "founded",
+     "type": "VARCHAR",
+     "description": "Founding date (YYYY-MM-DD)"
+    },
+    {
+     "name": "dissolved",
+     "type": "VARCHAR",
+     "description": "Dissolution date (YYYY-MM-DD)"
+    },
+    {
+     "name": "founder_count",
+     "type": "BIGINT",
+     "description": "Founder count as published"
+    },
+    {
+     "name": "n_interests",
+     "type": "BIGINT",
+     "description": "Distinct BODS interest relationships"
+    },
+    {
+     "name": "n_shareholders",
+     "type": "BIGINT",
+     "description": "Distinct shareholding parties (persons and entities)"
+    },
+    {
+     "name": "n_beneficial",
+     "type": "BIGINT",
+     "description": "Relationships marked beneficial ownership or control"
+    },
+    {
+     "name": "n_officers",
+     "type": "BIGINT",
+     "description": "Senior managing official / board member relationships"
+    },
+    {
+     "name": "n_entity_owners",
+     "type": "BIGINT",
+     "description": "Distinct legal-entity shareholders"
+    },
+    {
+     "name": "total_shares",
+     "type": "BIGINT",
+     "description": "Sum of positive shareQty over distinct shareholding relationships (shares, not percent)"
+    },
+    {
+     "name": "max_shares",
+     "type": "BIGINT",
+     "description": "Largest single shareQty for this entity"
+    },
+    {
+     "name": "n_bans",
+     "type": "BIGINT",
+     "description": "Ban records"
+    },
+    {
+     "name": "n_active_bans",
+     "type": "BIGINT",
+     "description": "Bans still in force"
+    },
+    {
+     "name": "n_activities",
+     "type": "BIGINT",
+     "description": "Registered activity records"
+    },
+    {
+     "name": "n_active_activities",
+     "type": "BIGINT",
+     "description": "Active activity records"
+    },
+    {
+     "name": "n_branches",
+     "type": "BIGINT",
+     "description": "Branches and representative offices"
+    },
+    {
+     "name": "capital_mnt",
+     "type": "BIGINT",
+     "description": "Latest active registered capital in MNT (as published)"
+    }
+   ]
+  },
+  "registry_stats": {
+   "file": "registry_stats.parquet",
+   "description": "Long-format aggregates behind the registry page: one row per topic × dimension × bucket, covering all 23 source tables (entities, persons, interests, shares, relationships, properties, bans, capital, activities, addresses, identifiers, events).",
+   "columns": [
+    {
+     "name": "topic",
+     "type": "VARCHAR",
+     "description": "Table family (entities, persons, interests, shares, ...)"
+    },
+    {
+     "name": "dimension",
+     "type": "VARCHAR",
+     "description": "Dimension inside the family (entity_type, founded_year, ...)"
+    },
+    {
+     "name": "bucket",
+     "type": "VARCHAR",
+     "description": "Dimension value (Mongolian label or year)"
+    },
+    {
+     "name": "n",
+     "type": "BIGINT",
+     "description": "Rows in this bucket"
+    },
+    {
+     "name": "value",
+     "type": "DOUBLE",
+     "description": "Optional sum (shares, MNT, ...), null when not meaningful"
+    },
+    {
+     "name": "sort",
+     "type": "BIGINT",
+     "description": "Display order (year or rank)"
+    },
+    {
+     "name": "note",
+     "type": "VARCHAR",
+     "description": "Caveat for this series"
+    }
+   ]
+  },
+  "registry_shares": {
+   "file": "registry_shares.parquet",
+   "description": "Every positive shareQty row in the 2026-11-26 source-16 snapshot (222,687 relationships), joined to the entity name and the BODS pseudonym. The upstream file removed shareQty on 2026-11-27, so this is the preserved copy. Pseudonyms only; never a person name.",
+   "columns": [
+    {
+     "name": "entity_id",
+     "type": "VARCHAR",
+     "description": "BODS entity record id"
+    },
+    {
+     "name": "entity_name",
+     "type": "VARCHAR",
+     "description": "Legal entity name (public)"
+    },
+    {
+     "name": "holder",
+     "type": "VARCHAR",
+     "description": "BODS pseudonym of the shareholder (mn-person-... or mn-le-...)"
+    },
+    {
+     "name": "holder_type",
+     "type": "VARCHAR",
+     "description": "person | entity"
+    },
+    {
+     "name": "share_qty",
+     "type": "BIGINT",
+     "description": "Number of shares (shareQty)"
+    },
+    {
+     "name": "share_exact",
+     "type": "DOUBLE",
+     "description": "Ownership percentage as published (shareExact; values above 100 are source errors)"
+    },
+    {
+     "name": "share_class",
+     "type": "VARCHAR",
+     "description": "Share class / details as published"
+    },
+    {
+     "name": "direct",
+     "type": "VARCHAR",
+     "description": "direct | indirect | unknown"
+    },
+    {
+     "name": "is_beneficial",
+     "type": "BOOLEAN",
+     "description": "Beneficial ownership or control flag"
+    },
+    {
+     "name": "start_date",
+     "type": "VARCHAR",
+     "description": "Relationship start date (YYYY-MM-DD)"
+    },
+    {
+     "name": "end_date",
+     "type": "VARCHAR",
+     "description": "Relationship end date (YYYY-MM-DD)"
+    }
+   ]
   }
  },
  "files": {

@@ -17,6 +17,10 @@
       "destination": "/dashboard.html"
     },
     {
+      "source": "/registry",
+      "destination": "/registry.html"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index"
     }

@@ -12,7 +12,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from server.i18n import LOCALE, WEB, index_page, tool_page  # noqa: E402
+from server.i18n import LOCALE, WEB, index_page, registry_page, tool_page  # noqa: E402
 
 ALIASES = {"cosmos-3.6.1.min.js": "vendor/cosmos-3.6.1/cosmos.min.js", "leaflet.js": "vendor/leaflet/leaflet.js",
            "leaflet.css": "vendor/leaflet/leaflet.css"}
@@ -26,10 +26,13 @@ def main() -> None:
     (out / "dashboard.html").write_bytes(index_page())       # the early-warning dashboard (vercel.json: /dashboard)
     (out / "dashboard").mkdir()
     (out / "dashboard/index.html").write_bytes(index_page())
+    (out / "registry.html").write_bytes(registry_page())
+    (out / "registry").mkdir()
+    (out / "registry/index.html").write_bytes(registry_page())
     (out / "i18n").mkdir()
     shutil.copyfile(LOCALE, out / "i18n/mn.json")
     for path in WEB.iterdir():
-        if path.is_file() and (path.suffix in {".js", ".css", ".svg"} or (path.suffix == ".html" and path.name not in ("index.html", "tool.html"))):
+        if path.is_file() and (path.suffix in {".js", ".css", ".svg"} or (path.suffix == ".html" and path.name not in ("index.html", "tool.html", "registry.html"))):
             shutil.copyfile(path, out / path.name)
     for name, rel in ALIASES.items():
         shutil.copyfile(WEB / rel, out / name)
