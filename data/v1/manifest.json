@@ -1,6 +1,6 @@
 {
  "version": "v1",
- "generated_at": "2026-11-29T14:00:25+00:00",
+ "generated_at": "2026-11-29T19:42:52+00:00",
  "backend_commit": "c3b28537d821f50310c94b4b61b87c9c9aea560f",
  "backend_dirty": true,
  "rows": {
@@ -73,7 +73,7 @@
   },
   "graph.json": {
    "bytes": 2150506,
-   "sha256": "1d86ce8a881cf54ac8554ee697e4d561131467508baa19baead4dd64e8005e3f"
+   "sha256": "e8013da521d1c8b14d42e09afc58d28d2fce42d07fdf6436809cfbb470d2927c"
   },
   "hom_declarations.parquet": {
    "bytes": 15252,
