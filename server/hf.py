@@ -38,7 +38,7 @@ MAX_FILE = 4_000_000            # bytes returned by /file (Vercel's response lim
 MAX_PREVIEW = 300_000_000       # bytes downloaded to /tmp for a preview
 PREVIEW_ROWS = 50
 CACHE = pathlib.Path(tempfile.gettempdir()) / "hf_preview"
-SAFE_PATH = re.compile(r"[\w\-./ ()А-Яа-яЁёӨөҮү,+@&']{0,400}")
+SAFE_PATH = re.compile(r"[\w\-./ ()\[\]%А-Яа-яЁёӨөҮү,+@&']{0,400}")   # [ ] %: crawled Next.js chunk names
 
 
 class NotConfigured(Exception):

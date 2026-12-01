@@ -291,6 +291,8 @@ def test_hf_paths_are_cleaned():
 
     from server import hf as HF
     assert HF.clean("/raw_loose/20/") == "raw_loose/20"
+    assert HF.clean("raw_loose/25/js/[id]-5f25a5d7739361c4.js") == "raw_loose/25/js/[id]-5f25a5d7739361c4.js"
+    assert HF._quote("raw_loose/27/js/%5B%5B...slug%5D%5D-4063ae339f473727.js").startswith("raw_loose/27/js/%255B")
     for bad in ("../secret", "raw/../../etc", "a\x00b"):
         with pytest.raises(HF.BadPath):
             HF.clean(bad)
