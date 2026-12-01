@@ -250,6 +250,23 @@ class Handler(BaseHTTPRequestHandler):
                 if (params or {}).get("format", [""])[-1] == "csv":
                     return self.reply(200, Q.to_csv(payload), "text/csv; charset=utf-8", cache=private)
                 return self.reply(200, payload, cache=private)
+            if action == "file" and (params or {}).get("offset"):
+                one = lambda k: (params.get(k) or [""])[-1]  # noqa: E731
+                try:
+                    offset, length = int(one("offset")), int(one("length") or HF.MAX_FILE)
+                except ValueError:
+                    raise HF.BadPath("offset and length must be whole numbers") from None
+                data, name, first, total = HF.piece(path, offset, length)
+                self.send_response(206)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Range", f"bytes {first}-{first + len(data) - 1}/{total}")
+                self.send_header("Cache-Control", private)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name))
+                self.end_headers()
+                self.wfile.write(data)
+                return None
             if action == "file":
                 data, mime, name = HF.file(path)
                 self.send_response(200)

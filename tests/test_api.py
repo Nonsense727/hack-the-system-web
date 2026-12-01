@@ -256,6 +256,36 @@ def test_hf_browser_needs_server_config_and_team_key(monkeypatch, client):
     assert client.get("/api/hf/tree?path=x", {"X-Team-Key": "wrong"})[0] == 401
 
 
+def test_hf_file_pieces(monkeypatch, client):
+    from server import hf as HF
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("TEAM_KEY", "secret")
+    blob = bytes(range(256)) * 40   # 10240-byte "file" in storage
+    seen = []
+
+    def fake_get(url, *, raw=False, limit=None, extra=None, meta=None):
+        a, b = (int(x) for x in extra["Range"].removeprefix("bytes=").split("-"))
+        seen.append((a, b))
+        if a >= len(blob):
+            raise HF.BadPath("offset is past the end of the file")
+        part = blob[a:b + 1]
+        meta.update(status=206, content_range=f"bytes {a}-{a + len(part) - 1}/{len(blob)}")
+        return part, "application/octet-stream"
+
+    monkeypatch.setattr(HF, "_get", fake_get)
+    key = {"X-Team-Key": "secret"}
+    status, headers, body = client.get("/api/hf/file?path=raw_loose/x.zip&offset=4096&length=4096", key)
+    assert status == 206 and body == blob[4096:8192] and headers["Content-Range"] == "bytes 4096-8191/10240"
+    status, headers, body = client.get("/api/hf/file?path=raw_loose/x.zip&offset=8192&length=4096", key)
+    assert status == 206 and body == blob[8192:] and headers["Content-Range"] == "bytes 8192-10239/10240"
+    assert client.get("/api/hf/file?path=raw_loose/x.zip&offset=99999&length=10", key)[0] == 400
+    assert client.get(f"/api/hf/file?path=raw_loose/x.zip&offset=0&length={HF.MAX_FILE + 1}", key)[0] == 400
+    assert client.get("/api/hf/file?path=raw_loose/x.zip&offset=-1&length=10", key)[0] == 400
+    assert client.get("/api/hf/file?path=raw_loose/x.zip&offset=a", key)[0] == 400
+    assert client.get("/api/hf/file?path=raw_loose/x.zip&offset=0&length=10")[0] == 401
+    assert client.get("/api/hf/file?path=../etc&offset=0&length=10", key)[0] == 400
+
+
 def test_hf_paths_are_cleaned():
     import pytest
 

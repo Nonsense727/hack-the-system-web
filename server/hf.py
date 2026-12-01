@@ -8,6 +8,9 @@ The dataset holds raw source files, some with personal data: it stays private an
   /api/hf/tree?path=       folders and files under a path (sizes)
   /api/hf/preview?path=    a Parquet / CSV / JSON file: columns, row count and the first rows
   /api/hf/file?path=       the file itself, up to MAX_FILE bytes (the serverless response limit)
+  /api/hf/file?path=&offset=&length=
+                           one piece of a file of any size (HTTP 206, Content-Range: bytes a-b/total), length up
+                           to MAX_FILE: larger files are downloaded piece by piece and joined by the caller
   /api/hf/stats?path=&group=&agg=&<col>=<op>.<value>&order=&limit=&format=csv
                            numeric statistics (GROUP BY + count/sum/avg/min/max/median/stddev/distinct) over one
                            file; path may also be bundle:<dataset> (the deployed data/v1, no download)
@@ -101,11 +104,13 @@ def clean(path: str) -> str:
     return path
 
 
-def _get(url: str, *, raw: bool = False, limit: int | None = None):
+def _get(url: str, *, raw: bool = False, limit: int | None = None, extra: dict | None = None, meta: dict | None = None):
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["HF_TOKEN"],
-                                               "User-Agent": "hackathon-research"})
+                                               "User-Agent": "hackathon-research", **(extra or {})})
     try:
         with urllib.request.urlopen(req, timeout=25) as r:
+            if meta is not None:
+                meta.update(status=r.status, content_range=r.headers.get("Content-Range"))
             if limit is not None:
                 length = int(r.headers.get("Content-Length") or 0)
                 if length > limit:
@@ -121,6 +126,8 @@ def _get(url: str, *, raw: bool = False, limit: int | None = None):
             raise NotConfigured() from error
         if error.code == 404:
             raise BadPath("not found") from error
+        if error.code == 416:
+            raise BadPath("offset is past the end of the file") from error
         raise
 
 
@@ -143,6 +150,32 @@ def file(path: str) -> tuple[bytes, str, str]:
         raise BadPath(path)
     data, mime = _get(f"{API}/datasets/{REPO}/resolve/main/{_quote(path)}", limit=MAX_FILE)
     return data, mime, path.rsplit("/", 1)[-1]
+
+
+CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
+
+
+def piece(path: str, offset: int, length: int) -> tuple[bytes, str, int, int]:
+    """Bytes [offset, offset + length) of a file of any size: (data, name, first byte, total size).
+    The serverless response limit stops /file at MAX_FILE, so big files come down in pieces of up to MAX_FILE."""
+    path = clean(path)
+    if not path:
+        raise BadPath(path)
+    if offset < 0 or not 0 < length <= MAX_FILE:
+        raise BadPath(f"offset >= 0 and 0 < length <= {MAX_FILE}")
+    meta: dict = {}
+    data, _ = _get(f"{API}/datasets/{REPO}/resolve/main/{_quote(path)}", limit=MAX_FILE,
+                   extra={"Range": f"bytes={offset}-{offset + length - 1}"}, meta=meta)
+    match = CONTENT_RANGE.fullmatch(meta.get("content_range") or "")
+    if meta.get("status") == 206 and match:
+        first, total = int(match[1]), int(match[3])
+    elif offset == 0:          # whole file is small enough: the server answered 200 without a range
+        first, total = 0, len(data)
+    else:
+        raise BadPath("the storage did not honour the byte range")
+    if first != offset:
+        raise BadPath("the storage returned a different range")
+    return data, path.rsplit("/", 1)[-1], first, total
 
 
 READERS = {"parquet": "read_parquet", "csv": "read_csv_auto", "json": "read_json_auto", "jsonl": "read_json_auto",
