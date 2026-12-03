@@ -196,3 +196,56 @@ def test_violations_numbered_one_to_twelve(client, pilot):
     data = client.json("/api/tool/cases?au2=01101")
     assert [v["n"] for v in data["violations"]] == list(range(1, 13))
     assert all({"key", "count", "officers", "rows"} <= set(v) for v in data["violations"])
+
+
+def test_citizen_check_covers_every_ulaanbaatar_district(client):
+    data = client.json("/api/tool/citizen")
+    assert [a["au2"] for a in data["areas"]] == ["01101", "01102"]          # au1 011 only, not the aimag soum
+    assert [t["n"] for t in data["types"]] == list(range(1, len(T.CITIZEN_TYPES) + 1))
+    assert {t["group"] for t in data["types"]} == {"law", "procedure", "rights"}
+    assert all(set(t["by_area"]) == {"01101", "01102"} for t in data["types"])
+    assert "_rows" not in data and "_by_parcel" not in data
+    rows = client.json("/api/tool/citizen?key=oversize&au2=01101")
+    assert rows["key"] == "oversize" and rows["n"] == 1 and rows["rows"] == []
+    assert client.json("/api/tool/citizen?key=nope", 400)["error_key"] == "error.page"
+    assert client.json("/api/tool/citizen?au2=04101", 400)["error_key"] == "error.place"
+    assert [a["au2"] for a in client.json("/api/tool/areas")["citizen_areas"]] == ["01101", "01102"]
+
+
+def test_citizen_rows_find_oversize_flip_zone_and_unregistered():
+    import duckdb
+    db = duckdb.connect()
+    db.execute("""CREATE TABLE places AS SELECT * FROM (VALUES ('01101', '011', 'Улаанбаатар', 'А'),
+                  ('04101', '041', 'Аймаг', 'Б')) t(au2, au1, au1_name, au2_name)""")
+    db.execute("""CREATE TABLE cadastre_parcels (parcel_id VARCHAR, old_parcel_id VARCHAR, au2 VARCHAR, valid_from VARCHAR,
+                  valid_till VARCHAR, is_current BOOLEAN, landuse VARCHAR, landuse_desc VARCHAR, area_m2 DOUBLE, lon DOUBLE,
+                  lat DOUBLE, bulk_day BOOLEAN)""")
+    family = "Гэр, орон сууцны хашааны газар"
+    db.executemany("INSERT INTO cadastre_parcels VALUES (?, NULL, ?, ?, NULL, true, '2205', ?, ?, 106.9, ?, false)", [
+        ("1000000001", "01101", "2015-05-01", family, 900.0, 47.91),      # oversize, not crawled
+        ("1000000002", "01101", "2010-05-01", family, 700.0, 47.92),      # within the limit; sold after 31 days
+        ("1000000003", "01101", "2020-05-01", family, 600.0, 47.93),      # owned by a legal entity: left out
+        ("1000000004", "04101", "2015-05-01", family, 5000.0, 46.00),     # not Ulaanbaatar
+        ("1000000006", "01101", "2001-05-01", family, 1500.0, 47.94)])    # before the law
+    db.execute("""CREATE TABLE parcel_details (parcel_id VARCHAR, au2 VARCHAR, app_type VARCHAR, app_status VARCHAR,
+                  app_registered VARCHAR, app_status_date VARCHAR, decision_date VARCHAR, decision_no VARCHAR, officer VARCHAR,
+                  days_decision_after_app BIGINT, grant_app BOOLEAN, decided_before_app BOOLEAN, right_type VARCHAR,
+                  landuse_desc VARCHAR, area_m2 DOUBLE, repeat_free BOOLEAN, owner_is_entity BOOLEAN)""")
+    db.executemany("INSERT INTO parcel_details VALUES (?, '01101', ?, NULL, ?, NULL, ?, 'D1', ?, NULL, false, false, "
+                   "'эзэмших', ?, ?, false, ?)", [
+        ("1000000002", "Газар эзэмших эрхийг бусдад шилжүүлэх", "2010-06-01", "2010-06-10", "Б.Жишээ", family, 700.0, False),
+        ("1000000003", "Шинээр газар эзэмших", "2020-04-01", "2020-04-20", "Б.Жишээ", family, 600.0, True),
+        ("1000000005", "Шинээр газар эзэмших", "2021-04-01", "2021-04-20", "Д.Туршилт", family, 1000.0, False)])
+    db.execute("""CREATE TABLE flags AS SELECT * FROM (VALUES
+        ('1000000002', '01101', 'S3_protected_zone', 'S3 хамгаалалтын/онцгой бүс: protect — Цэвэр усны шугамын хамгаалалтын бүс', 47.92, 106.9),
+        ('1000000003', '01101', 'S3_protected_zone', 'S3 хамгаалалтын/онцгой бүс: spa — Хөшигийн хөндийн хурдны зам', 47.93, 106.9),
+        ('777', '01101', 'S6_unregistered_dispute', 'S6 анхааруулгатай талбай: Мэдээллийн санд бүртгэгдээгүй', 47.95, 106.9),
+        ('778', '01101', 'S6_unregistered_dispute', 'S6 анхааруулгатай талбай: Мэдээллийн санд бүртгэгдсэн', 47.96, 106.9))
+        t(parcel_id, au2, signal_id, reason, lat, lon)""")
+    rows = T._citizen_rows(db, {"cadastre": True, "hom": False, "geom": False})
+    ids = {key: sorted(r["parcel_id"] for r in items) for key, items in rows.items()}
+    assert ids["oversize"] == ["1000000001", "1000000005"]
+    assert ids["flip"] == ["1000000002"] and rows["flip"][0]["transfer_days"] == 31 and rows["flip"][0]["officer"] == "Б.Жишээ"
+    assert ids["protection_zone"] == ["1000000002"] and rows["protection_zone"][0]["zone"] == "Цэвэр усны шугамын хамгаалалтын бүс"
+    assert ids["protected_area"] == []                                      # the only one belongs to a legal entity
+    assert ids["unregistered"] == ["777"]

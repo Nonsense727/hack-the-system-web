@@ -1,5 +1,6 @@
 "use strict";
-// Land tool (tool.html): citizen parcel lookup and journalist risk index for the pilot areas.
+// Land tool (tool.html): citizen parcel lookup and city-wide check of land given to citizens (every Ulaanbaatar
+// district), and the journalist risk index for the pilot areas.
 // Data: /api/tool/* (server/tool.py) and /api/live (egazar, one record). UI text: web/i18n/mn.json (tool.*).
 
 const MN = JSON.parse(document.getElementById("mn-messages").textContent);
@@ -100,6 +101,22 @@ function areaSwitch(onChange) {
     AREAS.areas.map(a => h("button", {type: "button", "aria-pressed": String(a.au2 === current),
       onclick: () => { store.set("gazar-area", a.au2); onChange(a.au2); }}, a.name)));
 }
+// The citizen view covers every Ulaanbaatar district; the journalist view keeps the pilot areas (AREAS.areas).
+function citizenAreas() { return AREAS.citizen_areas && AREAS.citizen_areas.length ? AREAS.citizen_areas : AREAS.areas; }
+function citizenCode() {
+  const list = citizenAreas(), saved = store.get("gazar-citizen-area", "01110");
+  return list.some(a => a.au2 === saved) ? saved : list[0].au2;
+}
+function pressedChip(code, current, label, count, onclick) {
+  return h("button", {type: "button", class: "chip", "aria-pressed": String(code === current), onclick,
+    style: code === current ? {background: "var(--secondary-container)", color: "var(--on-secondary-container)"} : null},
+    label, count == null ? null : h("span", {class: "num", text: num(count)}));
+}
+function citizenSwitch(onChange) {
+  const current = citizenCode();
+  return h("div", {class: "chips", role: "group", "aria-label": t("area.label")},
+    citizenAreas().map(a => pressedChip(a.au2, current, a.name, null, () => { store.set("gazar-citizen-area", a.au2); onChange(a.au2); })));
+}
 function downloadCsv(name, rows) {
   if (!rows.length) return;
   const columns = Object.keys(rows[0]);
@@ -182,7 +199,7 @@ function homePage(token) {
 
 // ------------------------------------------------------------------------------------------- citizen
 function citizenPage(token) {
-  const area = areaInfo(areaCode());
+  const area = citizenAreas().find(a => a.au2 === citizenCode());
   const input = h("input", {id: "parcel-id", inputmode: "numeric", autocomplete: "off", spellcheck: "false",
     placeholder: area.examples[0]?.parcel_id || ""});
   const problem = h("p", {class: "small", role: "alert", hidden: true, style: {color: "var(--error)"}});
@@ -212,11 +229,11 @@ function citizenPage(token) {
       h("a", {class: "btn outlined", href: "#/mine"}, t("search.mine"))),
     h("section", {class: "card stack", style: {marginBottom: "16px"}}, coordForm, coordProblem,
       h("p", {class: "small muted", text: t("search.coordHint")})),
-    h("section", {class: "card stack"}, h("h2", {text: t("search.byNumber")}), areaSwitch(() => route()), form, problem,
+    h("section", {class: "card stack"}, h("h2", {text: t("search.byNumber")}), citizenSwitch(() => route()), form, problem,
       h("div", {class: "stack", style: {gap: "8px"}}, h("h3", {text: t("search.examples")}), examples),
       h("p", {class: "small muted", text: t("area.stats", {current: num(area.current_parcels), crawled: num(area.crawled_parcels),
         officers: num(area.officers)})})));
-  violationsSection(area.au2).then(node => {
+  citizenSection().then(node => {
     if (token === routeToken) view.insertBefore(node, view.children[1] || null);
   }).catch(() => {});
 }
@@ -278,6 +295,7 @@ async function parcelPage(token, pid) {
       h("div", {class: "stack"}, h("p", {class: "note", text: t("parcel.notFound", {id: pid})}), card(t("section.application"), liveBlock(pid))));
   }
   if (p.pilot) store.set("gazar-area", p.au2);
+  if (p.citizen_area) store.set("gazar-citizen-area", p.au2);
   const cad = p.cadastre || {}, d = p.detail;
   const badges = h("div", {class: "chips"},
     d ? statusBadge(d.status_class) : null,
@@ -317,8 +335,8 @@ async function parcelPage(token, pid) {
   const why = (p.violations || []).length ? h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
     h("h2", {text: t("v.why")}),
     h("ul", {class: "list"}, p.violations.map(v => h("li", {style: {display: "block"}},
-      h("div", null, h("span", {class: "badge warn", text: t("v.label", {n: v.n})}), " ", h("strong", {text: t(`v${v.n}.name`)})),
-      h("div", {class: "small", text: vRowText(v)}), h("div", {class: "small muted", text: vWhy(v.n, v.median_days)})))),
+      h("div", null, h("span", {class: "badge warn", text: vLabel(v)}), " ", h("strong", {text: vName(v)})),
+      h("div", {class: "small", text: vRowText(v)}), h("div", {class: "small muted", text: vWhyOf(v)})))),
     h("p", {class: "small muted", text: t("v.note")})) : null;
   const later = (p.history?.after || []).concat(p.history?.same_place || []).filter(r => r.valid_from && (!cad.valid_from || r.valid_from > cad.valid_from))[0];
   const letterCtx = {parcel: pid, place: [p.place, p.province].filter(Boolean).join(", "), coords, appNo: d?.app_no,
@@ -330,7 +348,7 @@ async function parcelPage(token, pid) {
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("parcel.title", {id: pid})}), h("p", {text: [p.place, p.province, coords].filter(Boolean).join(", ")})),
       badges),
-    p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("parcel.notPilot")}),
+    p.pilot || p.citizen_area ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("parcel.notPilot")}),
     h("div", {class: "split"}, left, right))) return;
   if (mapBox) {
     const map = baseMap(mapBox);
@@ -422,13 +440,21 @@ function sourcesCard(p) {
 
 // ------------------------------------------------------------------------------------------- violations 1–12
 function vRowText(v) {
-  return t(`v${v.n}.row`, {app: dateText(v.app_registered || v.y_app), decision: dateText(v.decision_date || v.y_decision),
+  const values = {app: dateText(v.app_registered || v.y_app), decision: dateText(v.decision_date || v.y_decision),
     days: num(v.days_decision_after_app), status: v.app_status || "", waiting: num(v.waiting_days), related: v.related || v.x_id || "",
     xtill: dateText(v.x_till), parcel: v.parcel_id, yfrom: dateText(v.y_from), area: num(v.area_m2), limit: num(v.limit),
     dayn: num(v.day_n), fast: num(v.day_fast), slow: num(v.day_slow), statusdate: dateText(v.app_status_date),
-    election: v.election ? `${t("election." + v.election.type)} ${v.election.date}` : ""});
+    election: v.election ? `${t("election." + v.election.type)} ${v.election.date}` : "",
+    zone: v.zone || "", landuse: v.landuse_desc || "", from: dateText(v.cad_from), transfer: num(v.transfer_days),
+    change: v.change || "", apptype: v.app_type || t("value.missing"),
+    right: v.right_type ? " · " + t("cv.right." + (v.right_type === "өмчлөх" ? "own" : "possess")) : ""};
+  return v.scheme === "citizen" ? t(`cv.${v.key}.row`, values) : t(`v${v.n}.row`, values);
 }
 function vWhy(n, median) { return t(`v${n}.why`, {median: num(median)}); }
+// Two numbering schemes: the pilot «Эрсдэл 1–12» (journalist areas) and the city-wide citizen check (scheme "citizen").
+function vName(v) { return v.scheme === "citizen" ? t(`cv.${v.key}.name`) : t(`v${v.n}.name`); }
+function vLabel(v) { return v.scheme === "citizen" ? t("cv.label", {n: v.n}) : t("v.label", {n: v.n}); }
+function vWhyOf(v) { return v.scheme === "citizen" ? t(`cv.${v.key}.why`, {median: num(v.median_days)}) : vWhy(v.n, v.median_days); }
 function officerLink(au2, name) { return name ? h("a", {href: `#/officer/${au2}/${encodeURIComponent(name)}`}, name) : ""; }
 function pointLink(r) {
   return r.lat != null ? h("a", {href: `#/point/${r.lat},${r.lon}`, class: "num small"}, `${Number(r.lat).toFixed(6)}, ${Number(r.lon).toFixed(6)}`) : "";
@@ -440,11 +466,11 @@ function violationTable(rows, au2, withNumber, withCoords = true) {
       withCoords ? h("th", {text: t("v.colPoint")}) : null, h("th", {text: t("v.colDetail")}), h("th", {text: t("v.colOfficer")}))),
     h("tbody", null, rows.map(r => h("tr", {tabindex: "0", onclick: () => { location.hash = "#/parcel/" + r.parcel_id; },
       onkeydown: e => { if (e.key === "Enter") location.hash = "#/parcel/" + r.parcel_id; }},
-      withNumber ? h("td", {"data-tip": vWhy(r.n, r.median_days)}, h("span", {class: "badge plain", text: t("v.label", {n: r.n})}), " ", t(`v${r.n}.name`)) : null,
+      withNumber ? h("td", {"data-tip": vWhyOf(r)}, h("span", {class: "badge plain", text: vLabel(r)}), " ", vName(r)) : null,
       h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num", onclick: e => e.stopPropagation()}, r.parcel_id)),
       withCoords ? h("td", {onclick: e => e.stopPropagation()}, pointLink(r)) : null,
       h("td", {class: "small", text: vRowText(r)}),
-      h("td", {class: "small", onclick: e => e.stopPropagation()}, officerLink(au2, r.officer)))))));
+      h("td", {class: "small", onclick: e => e.stopPropagation()}, officerLink(r.au2 || au2, r.officer)))))));
 }
 async function violationsSection(au2) {
   const areas = AREAS.areas;
@@ -481,6 +507,101 @@ async function violationsSection(au2) {
   return h("section", {class: "card stack", style: {gap: "12px", marginBottom: "16px"}},
     h("h2", {text: t("v.title")}), h("p", {class: "small muted", text: t("v.text")}),
     h("div", {class: "table-wrap"}, summary), detail, h("p", {class: "small muted", text: t("v.note")}));
+}
+
+// ------------------------------------------------------------------------------------------- citizen check (Ulaanbaatar)
+// Every Ulaanbaatar district: land given to citizens, 19 types in three groups (server/tool.py CITIZEN_TYPES).
+const CV_GROUPS = ["law", "procedure", "rights"];
+function citizenOfficerCell(r) {
+  if (r.officer) return officerLink(r.au2, r.officer);
+  if (r.key === "unregistered") return h("span", {class: "muted", text: t("cv.noDecision")});
+  return h("span", {class: "muted", "data-tip": t("cv.notCrawledTip"), text: t("cv.notCrawled")});
+}
+function citizenTable(rows, areaName) {
+  return h("div", {class: "table-wrap"}, h("table", {class: "clickable"},
+    h("thead", null, h("tr", null, ["colParcel", "colArea", "colDetail", "colOfficer"].map(k => h("th", {text: t("cv." + k)})))),
+    h("tbody", null, rows.map(r => h("tr", {tabindex: "0", onclick: () => { location.hash = "#/parcel/" + r.parcel_id; },
+      onkeydown: e => { if (e.key === "Enter") location.hash = "#/parcel/" + r.parcel_id; }},
+      h("td", null, h("a", {href: "#/parcel/" + r.parcel_id, class: "num", onclick: e => e.stopPropagation()}, r.parcel_id),
+        r.lat != null ? h("div", {onclick: e => e.stopPropagation()}, pointLink(r)) : null),
+      h("td", {class: "small", text: areaName(r.au2)}),
+      h("td", {class: "small", text: vRowText(r)}),
+      h("td", {class: "small", onclick: e => e.stopPropagation()}, citizenOfficerCell(r)))))));
+}
+function citizenCsvRow(r, areaName) {
+  return {parcel_id: r.parcel_id, district: areaName(r.au2), type: `${r.n}. ${vName(r)}`, detail: vRowText(r),
+    officer: r.officer || "", app_type: r.app_type || "", decision_no: r.decision_no || "", decision_date: r.decision_date || "",
+    area_m2: r.area_m2 ?? "", landuse: r.landuse_desc || "", lat: r.lat ?? "", lon: r.lon ?? ""};
+}
+async function citizenSection() {
+  const data = await api("/api/tool/citizen");
+  const areas = data.areas;
+  const areaName = code => (areas.find(a => a.au2 === code) || {}).name || code || "";
+  const detail = h("div", {class: "stack", style: {gap: "8px"}});
+  let filter = "";
+  const showDetail = async type => {
+    detail.replaceChildren(h("div", {class: "progress", role: "progressbar", "aria-label": t("loading")}));
+    detail.scrollIntoView({behavior: "smooth", block: "nearest"});
+    const res = await api("/api/tool/citizen?key=" + type.key);
+    const all = res.rows.map(r => ({...r, scheme: "citizen", n: type.n, key: type.key}));
+    if (filter && !type.by_area[filter]) filter = "";
+    const render = () => {
+      const rows = all.filter(r => !filter || r.au2 === filter);
+      const box = h("div");
+      const draw = k => box.replaceChildren(citizenTable(rows.slice(0, k), areaName),
+        rows.length > k ? h("button", {class: "btn text", type: "button", onclick: () => draw(k + 100)}, t("cv.more", {n: num(Math.min(100, rows.length - k))})) : "");
+      draw(25);
+      detail.replaceChildren(
+        h("div", {class: "search-row", style: {justifyContent: "space-between", alignItems: "center"}},
+          h("h3", {text: t("cv.listTitle", {n: type.n, name: t(`cv.${type.key}.name`)})}),
+          rows.length ? h("button", {class: "btn text", type: "button",
+            onclick: () => downloadCsv(`irgen-${type.n}-${type.key}${filter ? "-" + filter : ""}.csv`, rows.map(r => citizenCsvRow(r, areaName)))},
+            svgIcon(ICON.download), t("cv.csv")) : null),
+        h("p", {class: "small muted", text: t(`cv.${type.key}.why`, {median: "—"})}),
+        h("div", {class: "chips"}, pressedChip("", filter, t("cv.allAreas"), type.count, () => { filter = ""; render(); }),
+          areas.filter(a => type.by_area[a.au2]).map(a => pressedChip(a.au2, filter, a.name, type.by_area[a.au2], () => { filter = a.au2; render(); }))),
+        rows.length ? box : h("p", {class: "small muted", text: t("cv.none")}),
+        res.total > res.rows.length ? h("p", {class: "small muted", text: t("cv.capped", {n: num(res.rows.length), total: num(res.total)})}) : null);
+    };
+    render();
+  };
+  const head = h("tr", null, h("th", {class: "num", text: t("cv.colN")}), h("th", {text: t("cv.colName")}),
+    areas.map(a => h("th", {class: "num", text: a.name})), h("th", {class: "num", text: t("cv.colTotal")}), h("th", {text: t("cv.colOfficers")}));
+  const body = CV_GROUPS.flatMap(group => [
+    h("tr", null, h("td", {colspan: String(areas.length + 4), style: {fontWeight: 500, background: "var(--surface-container)"}, text: t("cv.group." + group)})),
+    ...data.types.filter(ty => ty.group === group).map(ty => h("tr", {style: {cursor: "pointer"}, tabindex: "0",
+      onclick: () => showDetail(ty), onkeydown: e => { if (e.key === "Enter") showDetail(ty); }},
+      h("td", {class: "num", text: String(ty.n)}),
+      h("td", {"data-tip": t(`cv.${ty.key}.why`, {median: "—"})}, h("strong", {text: t(`cv.${ty.key}.name`)})),
+      areas.map(a => h("td", {class: "num", style: {color: ty.by_area[a.au2] ? null : "var(--on-surface-variant)"}, text: ty.by_area[a.au2] ? num(ty.by_area[a.au2]) : "—"})),
+      h("td", {class: "num", style: {fontWeight: 500}, text: num(ty.count)}),
+      ty.officers.length || !ty.count
+        ? h("td", {class: "small"}, ty.officers.slice(0, 3).map((o, i) => [i ? ", " : "", h("a", {href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`,
+            onclick: e => e.stopPropagation()}, o.name), ` (${num(o.count)})`]))
+        : h("td", {class: "small muted", text: t("cv.noOfficer")})))]);
+  const cov = Object.values(data.coverage || {});
+  const crawled = cov.reduce((s, c) => s + (c.crawled_citizen || 0), 0), family = cov.reduce((s, c) => s + (c.family_parcels || 0), 0);
+  const officerBody = h("tbody");
+  const drawOfficers = k => officerBody.replaceChildren(...data.officers.slice(0, k).map(o => h("tr", null,
+    h("td", null, h("a", {href: `#/officer/${o.au2}/${encodeURIComponent(o.name)}`, style: {fontWeight: 500}}, o.name)),
+    h("td", {class: "small", text: areaName(o.au2)}),
+    h("td", {class: "num", text: num(o.parcels)}), h("td", {class: "num", style: {fontWeight: 500}, text: num(o.law)}),
+    h("td", null, h("span", {class: "chips", style: {gap: "4px"}}, data.types.filter(ty => o.by_key[ty.key]).map(ty =>
+      h("span", {class: "badge plain", "data-tip": t(`cv.${ty.key}.name`), text: `${ty.n}. ${t(`cv.${ty.key}.short`)} ${num(o.by_key[ty.key])}`})))))));
+  drawOfficers(15);
+  const officersCard = h("div", {class: "stack", style: {gap: "8px"}},
+    h("h3", {text: t("cv.officers.title")}), h("p", {class: "small muted", text: t("cv.officers.text")}),
+    h("div", {class: "table-wrap"}, h("table", null,
+      h("thead", null, h("tr", null, h("th", {text: t("cv.officers.colName")}), h("th", {text: t("cv.officers.colArea")}),
+        h("th", {class: "num", text: t("cv.officers.colParcels")}), h("th", {class: "num", text: t("cv.officers.colLaw")}),
+        h("th", {text: t("cv.officers.colKinds")}))), officerBody)),
+    data.officers.length > 15 ? h("button", {class: "btn text", type: "button", onclick: e => { drawOfficers(data.officers.length); e.currentTarget.remove(); }},
+      t("cv.officers.more", {n: num(data.officers.length - 15)})) : null);
+  return h("section", {class: "card stack", style: {gap: "12px", marginBottom: "16px"}},
+    h("h2", {text: t("cv.title")}), h("p", {class: "small muted", text: t("cv.text")}),
+    h("p", {class: "small muted", text: t("cv.coverage", {crawled: num(crawled), family: num(family)})}),
+    h("div", {class: "table-wrap"}, h("table", null, h("thead", null, head), h("tbody", null, body))),
+    detail, officersCard, h("p", {class: "small muted", text: t("cv.note")}));
 }
 
 // ------------------------------------------------------------------------------------------- letters
@@ -792,7 +913,10 @@ async function pointPage(token, text) {
   const trackButton = h("button", {class: "btn filled big", type: "button", onclick: () => {
     saveForm.hidden = false; trackButton.hidden = true; phone.focus(); }}, t("track.button"));
   let why = null;
-  if (p.au2) {
+  if (p.citizen_area && (p.violations || []).length) {
+    why = h("section", {class: "card stack", style: {gap: "8px", borderColor: "var(--error)"}},
+      h("h2", {text: t("v.why")}), violationTable(p.violations, p.au2, true), h("p", {class: "small muted", text: t("cv.note")}));
+  } else if (p.au2 && p.pilot && !p.citizen_area) {
     try {
       const cs = await api("/api/tool/cases?au2=" + p.au2);
       const ids = new Set([...p.inside, ...p.near.filter(r => r.distance_m <= 30)].map(r => r.parcel_id));
@@ -806,7 +930,7 @@ async function pointPage(token, text) {
   if (!paint(token, back("#/citizen"),
     h("section", {class: "page-head"},
       h("div", null, h("h1", {text: t("point.title", {lat: c.lat, lon: c.lon})}), h("p", {text: [p.place, p.province].filter(Boolean).join(", ")}))),
-    p.pilot ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("point.notPilot")}),
+    p.pilot || p.citizen_area ? null : h("p", {class: "note", style: {marginBottom: "16px"}, text: t("point.notPilot")}),
     h("div", {class: "split"},
       h("div", {class: "stack"}, why, h("section", {class: "card"}, mapBox), inside, history, near),
       h("div", {class: "stack"}, compare, save, lettersCard({coords: `${c.lat}, ${c.lon}`, place: [p.place, p.province].filter(Boolean).join(", "),
@@ -971,7 +1095,8 @@ async function officerPage(token, au2, name) {
   }).catch(() => {});
   if (token === routeToken) view.insertBefore(card(t("v.officerTitle"),
     (o.violations || []).length ? [violationTable(o.violations, au2, true),
-      h("p", {class: "small muted", style: {marginTop: "8px"}, text: t("v.note")})] : h("p", {class: "small muted", text: t("v.officerNone")})),
+      h("p", {class: "small muted", style: {marginTop: "8px"}, text: t(o.violations[0].scheme === "citizen" ? "cv.note" : "v.note")})]
+      : h("p", {class: "small muted", text: t("v.officerNone")})),
   view.querySelector(".split"));
 }
 
