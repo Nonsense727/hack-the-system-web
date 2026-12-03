@@ -356,7 +356,8 @@ class Handler(BaseHTTPRequestHandler):
     def api_tool(self, action, params):
         """Land tool (server/tool.py): citizen parcel lookup and journalist index for the pilot areas."""
         one = lambda key, default="": params.get(key, [default])[-1].strip()  # noqa: E731
-        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases", "network", "declarations", "entity", "entities", "findings"):
+        if action not in ("areas", "parcel", "officer", "index", "unit", "graph", "point", "cases", "citizen", "network",
+                          "declarations", "entity", "entities", "findings"):
             return self.dashboard_error(404, "error.page")
         if action == "findings":
             return self.snapshot("tool-findings", lambda: _with(FD.findings))
@@ -370,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.snapshot(f"tool-entities-{quote(q)}", lambda: _with(TN.entities, q))
         if action == "declarations":
             name, code = one("officer")[:80], one("au2")
-            if not T.OFFICER.fullmatch(name) or (code and code not in TN.PILOT):
+            if not T.OFFICER.fullmatch(name) or (code and code not in TN.PILOT and not T.citizen_area(code)):
                 return self.dashboard_error(400, "error.place")
             return self.snapshot(f"tool-decl-{quote(name)}-{code}", lambda: _with(TN.declarations, name, code or None))
         if action == "network":
@@ -389,13 +390,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.snapshot(f"tool-point-{lat}-{lon}", lambda: _with(T.point, lat, lon))
         if action == "areas":
             return self.snapshot("tool-areas", lambda: _with(T.areas))
+        if action == "citizen":
+            key, code = one("key"), one("au2")
+            if key and key not in {k for _, k in T.CITIZEN_TYPES}:
+                return self.dashboard_error(400, "error.page")
+            if code and not T.citizen_area(code):
+                return self.dashboard_error(400, "error.place")
+            return self.snapshot(f"tool-citizen-{key}-{code}", lambda: _with(T.citizen, key or None, code or None))
         if action == "parcel":
             pid = one("id")
             if not T.PARCEL.fullmatch(pid):
                 return self.dashboard_error(400, "error.parcel")
             return self.snapshot(f"tool-parcel-{pid}", lambda: _with(T.parcel, pid))
         code = one("au2")
-        if code not in T.PILOT:
+        if code not in T.PILOT and not (action == "officer" and T.citizen_area(code)):
             return self.dashboard_error(400, "error.place")
         if action == "cases":
             return self.snapshot(f"tool-cases-{code}", lambda: _with(T.cases, code))

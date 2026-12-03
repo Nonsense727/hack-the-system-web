@@ -1,6 +1,7 @@
-"""Land tool API (/api/tool/...): the citizen parcel lookup and the journalist risk index, pilot areas only.
+"""Land tool API (/api/tool/...): the citizen parcel lookup and the journalist risk index.
 
-Pilot areas: Мандал, Сэлэнгэ (04322) and Баянзүрх, Улаанбаатар (01110). Everything is read-only over the bundle
+Journalist view: pilot areas Мандал, Сэлэнгэ (04322) and Баянзүрх, Улаанбаатар (01110). Citizen view: every Ulaanbaatar
+district (au1 011), with a city-wide check of land given to citizens (`citizen`). Everything is read-only over the bundle
 (server.data). cadastre_parcels and officer_hom are optional contract datasets built by the backend
 (ew/tool/pilot.py); without them the tool still answers from parcel_details, flags and officers and says what is
 missing.
@@ -142,8 +143,18 @@ def areas(db) -> dict:
                     "current_parcels": current, "crawled_parcels": crawled["n"], "officers": crawled["officers"],
                     "flagged_parcels": flagged, "auctions": auctions["n"], "single_participant": auctions["single"],
                     "examples": examples(db, code, have)})
+    citizen_out = []
+    for place in _rows(db, "SELECT au2, au1_name, au2_name FROM places WHERE au1 = ? ORDER BY au2", [UB_AU1]):
+        code = place["au2"]
+        crawled = _row(db, "SELECT count(*) n, count(DISTINCT officer) officers FROM parcel_details WHERE au2 = ?", [code])
+        current = db.execute("SELECT count(*) FILTER (WHERE is_current) FROM cadastre_parcels WHERE au2 = ?",
+                             [code]).fetchone()[0] if have["cadastre"] else None
+        citizen_out.append({"au2": code, "name": place["au2_name"], "province": place["au1_name"],
+                            "current_parcels": current or None, "crawled_parcels": crawled["n"],
+                            "officers": crawled["officers"], "examples": examples(db, code, have)})
     m = D.manifest()
-    return {"areas": out, "datasets": have, "generated_at": m.get("generated_at"), "min_parcels": MIN_PARCELS,
+    return {"areas": out, "citizen_areas": citizen_out, "datasets": have, "generated_at": m.get("generated_at"),
+            "min_parcels": MIN_PARCELS,
             "components": {k: list(v) for k, v in COMPONENTS.items()},
             "elections": [{"date": d, "type": t} for d, t in ELECTIONS]}
 
@@ -219,13 +230,16 @@ def parcel(db, pid: str) -> dict:
                 for e in parcel_events(row if row.get("valid_from") else None, rd, []):
                     related_events.append(dict(e, parcel_id=row["parcel_id"], relation=group))
     violations = []
-    if au2 in PILOT:
+    if citizen_area(au2):
+        violations = citizen_for_parcels([pid])
+    elif au2 in PILOT:
         for v in cases(db, au2)["violations"]:
             violations += [_violation_brief(v, r) for r in v["rows"]
                            if pid in (r.get("parcel_id"), r.get("related"), r.get("x_id"), r.get("y_id"))]
     first_day = (cad or {}).get("valid_from") or (det or {}).get("valid_from")
     return {"found": True, "parcel_id": pid, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
-            "pilot": au2 in PILOT, "datasets": have, "lon": lon, "lat": lat, "geometry": geometry,
+            "pilot": au2 in PILOT, "citizen_area": citizen_area(au2), "datasets": have, "lon": lon, "lat": lat,
+            "geometry": geometry,
             "cadastre": cad, "detail": detail, "signals": signals, "officer": officer, "history": history,
             "election": election_before(first_day) if not (cad or {}).get("bulk_day") else None,
             "events": sorted([dict(e, parcel_id=pid, relation="self") for e in parcel_events(cad, det, signals)] + related_events,
@@ -328,7 +342,9 @@ def officer(db, au2: str, name: str) -> dict:
                          [au2]).fetchone()[0] if have["cadastre"] else None
     companies = parse_json((prof or {}).get("companies"), [])
     violations = []
-    if au2 in PILOT:
+    if citizen_area(au2):
+        violations = citizen_for_officer(name, au2)
+    elif au2 in PILOT:
         for v in cases(db, au2)["violations"]:
             violations += [dict(_violation_brief(v, r)) for r in v["rows"] if r.get("officer") == name]
     return {"found": True, "name": name, "au2": au2, "place": place.get("au2_name"), "province": place.get("au1_name"),
@@ -614,9 +630,11 @@ def point(db, lat: float, lon: float) -> dict:
     inside.sort(key=lambda r: (r.get("valid_from") or "", r["parcel_id"]))
     au2 = next((r.get("au2") for r in inside + near if r.get("au2")), None)
     place = _row(db, "SELECT au1_name, au2_name FROM places WHERE au2 = ?", [au2]) if au2 else None
+    ub = citizen_area(au2) if au2 else False
+    ids = [r["parcel_id"] for r in inside] + [r["parcel_id"] for r in near if r.get("distance_m", 999) <= 30]
     return {"lat": lat, "lon": lon, "au2": au2, "place": (place or {}).get("au2_name"), "province": (place or {}).get("au1_name"),
-            "pilot": au2 in PILOT if au2 else False, "datasets": have, "inside": inside, "near": near[:15],
-            "snapshot": snapshot_of(inside, near)}
+            "pilot": au2 in PILOT if au2 else False, "citizen_area": ub, "datasets": have, "inside": inside, "near": near[:15],
+            "snapshot": snapshot_of(inside, near), "violations": citizen_for_parcels(ids) if ub else None}
 
 
 def snapshot_of(inside: list[dict], near: list[dict]) -> dict:
@@ -874,3 +892,298 @@ def events_after(point_answer: dict, applied_on: str | None) -> list[dict]:
                             "officer": det.get("officer") if kind == "decision" else None,
                             "status_class": det.get("status_class")})
     return sorted(out, key=lambda e: (e["date"], e["kind"]))
+
+
+# ------------------------------------------------------------------------------------------------ citizen: Ulaanbaatar
+# The citizen view checks land given to citizens in every Ulaanbaatar district (au1 011), not only the pilot areas.
+# Citizen rows: egazar detail whose owner is not a legal entity or state body (officer and decision known), plus
+# family-use parcels of the cadastre (by law only citizens get family-use land; owner and officer are unknown until the
+# parcel is crawled). Each row is a place to check, never a finding.
+UB_AU1 = "011"
+FAMILY_USE = ("2204", "2205", "2206")                        # амины орон сууц, гэр хашаа, гэр бүлийн зуслан
+FAMILY_DESC = ("Амины орон сууц", "Гэр, орон сууцны хашааны газар", "Гэр бүлийн хэрэгцээний зуслангийн газар")
+PUBLIC_USE = r"^(Авто замын|Төмөр замын|Нийтийн эзэмшлийн|Төрийн захиргааны|Батлан хамгаалах|Хилийн)"
+TRANSFER = r"(Газар эзэмших эрхийг бусдад шилжүүлэх|Эзэмшил газраа хэсэгчлэн шилжүүлэх)"
+LAW_START = "2003-05-01"            # Land Ownership Law (Газар өмчлүүлэх тухай хууль) in force
+CITIZEN_LIMIT_M2, OVERSIZE_FACTOR, FLIP_DAYS, FAST_CITIZEN_DAYS = 700, 1.05, 365, 7
+CITIZEN_TYPES = (("law", "oversize"), ("law", "protected_area"), ("law", "protection_zone"), ("law", "plan_conflict"),
+                 ("law", "public_use"), ("law", "unregistered"), ("law", "repeat_free"),
+                 ("procedure", "before_app"), ("procedure", "fast_track"), ("procedure", "bulk_day"),
+                 ("procedure", "pre_election"), ("procedure", "noncompetitive"), ("procedure", "flip"),
+                 ("procedure", "realloc"), ("procedure", "purpose_change"),
+                 ("rights", "stuck"), ("rights", "same_day"), ("rights", "refused"), ("rights", "registration_delay"))
+CITIZEN_KEEP = ("parcel_id", "au2", "lat", "lon", "officer", "app_type", "app_status", "app_registered", "app_status_date",
+                "decision_date", "decision_no", "days_decision_after_app", "area_m2", "landuse_desc", "cad_from",
+                "right_type", "crawled", "zone", "limit", "waiting_days", "day_n", "day_fast", "day_slow", "election",
+                "related", "x_till", "y_from", "gap_days", "transfer_days", "median_days", "change")
+MAX_CITIZEN_ROWS = 20000
+
+
+@lru_cache(maxsize=2)
+def ub_codes(stamp=None) -> tuple:
+    with D.connect() as db:
+        return tuple(r[0] for r in db.execute("SELECT au2 FROM places WHERE au1 = ? ORDER BY au2", [UB_AU1]).fetchall())
+
+
+def citizen_area(code: str) -> bool:
+    return bool(code) and code in ub_codes(D.etag("places"))
+
+
+def _citizen_tables(db, have: dict) -> None:
+    """Temp tables: ub (districts), cz (crawled parcels of citizen owners), fam (family-use cadastre parcels granted
+    since the law, not owned by a crawled legal entity), cp (both, one row per parcel)."""
+    db.execute("CREATE TEMP TABLE ub AS SELECT au2, au2_name FROM places WHERE au1 = ?", [UB_AU1])
+    db.execute("""CREATE TEMP TABLE fl AS SELECT parcel_id, any_value(lat) lat, any_value(lon) lon FROM flags
+                  WHERE au2 IN (SELECT au2 FROM ub) AND parcel_id IS NOT NULL AND lat IS NOT NULL GROUP BY parcel_id""")
+    cad = ("cadastre_parcels" if have["cadastre"] else
+           "(SELECT NULL::VARCHAR parcel_id, NULL::VARCHAR au2, NULL::DOUBLE lat, NULL::DOUBLE lon, NULL::VARCHAR valid_from, "
+           "NULL::BOOLEAN bulk_day, NULL::VARCHAR landuse, NULL::VARCHAR landuse_desc, NULL::DOUBLE area_m2, "
+           "NULL::BOOLEAN is_current WHERE false)")
+    db.execute(f"""
+        CREATE TEMP TABLE cz AS
+        SELECT d.parcel_id, d.au2, coalesce(c.lat, fl.lat) lat, coalesce(c.lon, fl.lon) lon, d.app_type, d.app_status,
+               d.app_registered, d.app_status_date, d.decision_date, d.decision_no, d.officer, d.days_decision_after_app,
+               coalesce(d.grant_app, false) grant_app, coalesce(d.decided_before_app, false) decided_before_app,
+               d.right_type, coalesce(d.landuse_desc, c.landuse_desc) landuse_desc, coalesce(d.area_m2, c.area_m2) area_m2,
+               coalesce(d.repeat_free, false) repeat_free, c.valid_from cad_from, coalesce(c.bulk_day, false) bulk_day,
+               c.parcel_id IS NOT NULL in_cadastre
+        FROM parcel_details d LEFT JOIN {cad} c USING (parcel_id) LEFT JOIN fl USING (parcel_id)
+        WHERE d.au2 IN (SELECT au2 FROM ub) AND d.owner_is_entity IS FALSE""")
+    db.execute(f"""
+        CREATE TEMP TABLE fam AS
+        SELECT c.parcel_id, c.au2, c.lat, c.lon, c.valid_from cad_from, c.landuse_desc, c.area_m2 FROM {cad} c
+        WHERE c.au2 IN (SELECT au2 FROM ub) AND c.is_current AND NOT coalesce(c.bulk_day, false)
+          AND c.landuse IN {FAMILY_USE} AND c.valid_from >= '{LAW_START}'
+          AND c.parcel_id NOT IN (SELECT parcel_id FROM parcel_details WHERE owner_is_entity)""")
+    db.execute("""
+        CREATE TEMP TABLE cp AS
+        SELECT parcel_id, coalesce(z.au2, f.au2) au2, coalesce(z.lat, f.lat) lat, coalesce(z.lon, f.lon) lon, z.officer,
+               z.app_type, z.app_status, z.app_registered, z.decision_date, z.decision_no, z.right_type,
+               coalesce(f.area_m2, z.area_m2) area_m2, coalesce(f.landuse_desc, z.landuse_desc) landuse_desc,
+               coalesce(f.cad_from, z.cad_from) cad_from, z.au2 IS NOT NULL crawled
+        FROM cz z FULL OUTER JOIN fam f USING (parcel_id)""")
+
+
+def _citizen_rows(db, have: dict) -> dict[str, list[dict]]:
+    _citizen_tables(db, have)
+    today = (D.manifest().get("generated_at") or "")[:10] or "2026-11-28"
+    big = CITIZEN_LIMIT_M2 * OVERSIZE_FACTOR
+    cz_cols = """parcel_id, au2, lat, lon, officer, app_type, app_status, app_registered, app_status_date, decision_date,
+                 decision_no, days_decision_after_app, area_m2, landuse_desc, cad_from, right_type, true crawled"""
+    cp_cols = """cp.parcel_id, cp.au2, cp.lat, cp.lon, cp.officer, cp.app_type, cp.app_status, cp.app_registered,
+                 cp.decision_date, cp.decision_no, cp.area_m2, cp.landuse_desc, cp.cad_from, cp.right_type, cp.crawled"""
+    grant = f"grant_app AND regexp_matches(app_type, '{NEW_OR_FREE}')"
+    rows: dict[str, list[dict]] = {}
+    # law: land that the law does not allow to give this way
+    rows["oversize"] = _rows(db, f"""
+        SELECT {cp_cols}, {CITIZEN_LIMIT_M2} "limit" FROM cp
+        WHERE cp.area_m2 > {big} AND (cp.landuse_desc IN {FAMILY_DESC})
+          AND (cp.parcel_id IN (SELECT parcel_id FROM fam) OR cp.parcel_id NOT IN (SELECT parcel_id FROM cz WHERE in_cadastre))
+        ORDER BY cp.area_m2 DESC""")
+    s3 = """SELECT parcel_id, CASE WHEN regexp_extract(reason, 'бүс: ([a-z_]+)', 1) = 'protect' THEN 'protection_zone'
+                                   ELSE 'protected_area' END cls,
+                   string_agg(DISTINCT regexp_extract(reason, '— (.*)$', 1), '; ') zone
+            FROM flags WHERE signal_id = 'S3_protected_zone' AND au2 IN (SELECT au2 FROM ub) AND parcel_id IS NOT NULL
+            GROUP BY ALL"""
+    for cls in ("protected_area", "protection_zone"):
+        rows[cls] = _rows(db, f"""SELECT {cp_cols}, s.zone FROM ({s3}) s JOIN cp USING (parcel_id) WHERE s.cls = ?
+                                  ORDER BY cp.crawled DESC, cp.cad_from DESC NULLS LAST, cp.parcel_id""", [cls])
+    special = _rows(db, f"""SELECT {cz_cols}, app_type zone FROM cz
+                           WHERE regexp_matches(app_type, 'Тусгай (хамгаалалтай|хэрэгцээний) газар нутагт')""")
+    seen = {r["parcel_id"] for r in rows["protected_area"]}
+    rows["protected_area"] += [r for r in special if r["parcel_id"] not in seen]
+    rows["plan_conflict"] = _rows(db, f"""
+        SELECT {cp_cols}, string_agg(DISTINCT regexp_extract(f.reason, '«\\s*(.*?)\\s*»', 1), '; ') zone
+        FROM flags f JOIN cp USING (parcel_id)
+        WHERE f.signal_id = 'S10a_plan_conflict' AND f.au2 IN (SELECT au2 FROM ub)
+        GROUP BY ALL ORDER BY cp.crawled DESC, cp.cad_from DESC NULLS LAST, cp.parcel_id""")
+    rows["public_use"] = _rows(db, f"SELECT {cz_cols} FROM cz WHERE regexp_matches(landuse_desc, '{PUBLIC_USE}') "
+                                   "ORDER BY decision_date DESC NULLS LAST")
+    rows["unregistered"] = _rows(db, """
+        SELECT f.parcel_id, f.au2, f.lat, f.lon, z.officer, z.app_type, z.app_status, z.decision_date, z.decision_no,
+               z.area_m2, z.landuse_desc, z.right_type, z.parcel_id IS NOT NULL crawled,
+               regexp_extract(f.reason, ': (.*)$', 1) zone
+        FROM (SELECT DISTINCT parcel_id, au2, lat, lon, reason FROM flags
+              WHERE signal_id = 'S6_unregistered_dispute' AND au2 IN (SELECT au2 FROM ub) AND parcel_id IS NOT NULL
+                AND (reason ILIKE '%бүртгэгдээгүй%' OR reason ILIKE '%Илүү ашиглаж%')) f
+        LEFT JOIN cz z USING (parcel_id)
+        WHERE f.parcel_id NOT IN (SELECT parcel_id FROM parcel_details WHERE owner_is_entity)
+        ORDER BY f.au2, f.parcel_id""")
+    rows["repeat_free"] = _rows(db, f"SELECT {cz_cols} FROM cz WHERE repeat_free ORDER BY decision_date DESC")
+    # procedure: how the decision was made
+    rows["before_app"] = _rows(db, f"SELECT {cz_cols} FROM cz WHERE decided_before_app ORDER BY decision_date DESC")
+    medians = {code: days for code, days in db.execute(f"""
+        SELECT au2, median(days_decision_after_app) FROM cz WHERE {grant} AND days_decision_after_app >= 0 GROUP BY au2""").fetchall()}
+    rows["fast_track"] = [dict(r, median_days=medians.get(r["au2"])) for r in _rows(db, f"""
+        SELECT {cz_cols} FROM cz WHERE {grant} AND days_decision_after_app BETWEEN 0 AND {FAST_DAYS}
+        ORDER BY days_decision_after_app, decision_date DESC""")]
+    rows["bulk_day"] = _rows(db, f"""
+        WITH t AS (SELECT {cz_cols} FROM cz WHERE {grant} AND decision_date IS NOT NULL AND officer IS NOT NULL)
+        SELECT t.*, count(*) OVER (PARTITION BY au2, officer, decision_date) day_n FROM t
+        QUALIFY day_n >= {BULK_DAY} ORDER BY day_n DESC, decision_date DESC, parcel_id""")
+    rows["pre_election"] = sorted(
+        (dict(r, election=hit) for r in _rows(db, f"SELECT {cz_cols} FROM cz WHERE {grant}")
+         if (hit := election_before(r.get("decision_date")))), key=lambda r: r["decision_date"], reverse=True)
+    rows["noncompetitive"] = _rows(db, f"""SELECT {cz_cols} FROM cz WHERE parcel_id IN (
+        SELECT parcel_id FROM flags WHERE signal_id = 'S16_noncompetitive' AND au2 IN (SELECT au2 FROM ub))
+        ORDER BY decision_date DESC""")
+    rows["flip"] = _rows(db, f"""
+        SELECT {cz_cols}, date_diff('day', CAST(cad_from AS DATE), CAST(app_registered AS DATE)) transfer_days FROM cz
+        WHERE regexp_matches(app_type, '{TRANSFER}') AND NOT bulk_day AND cad_from >= '{LAW_START}'
+          AND date_diff('day', CAST(cad_from AS DATE), CAST(app_registered AS DATE)) BETWEEN 0 AND {FLIP_DAYS}
+        ORDER BY transfer_days, app_registered DESC""")
+    rows["realloc"] = _citizen_realloc(db, have)
+    rows["purpose_change"] = _rows(db, """
+        SELECT f.parcel_id, f.au2, f.lat, f.lon, z.officer, z.app_type, z.app_status, z.decision_date, z.decision_no,
+               coalesce(z.area_m2, c.area_m2) area_m2, coalesce(z.landuse_desc, c.landuse_desc) landuse_desc,
+               c.valid_from cad_from, z.parcel_id IS NOT NULL crawled, regexp_extract(f.reason, 'Зориулалт: (.*)$', 1) change
+        FROM (SELECT DISTINCT parcel_id, au2, lat, lon, reason FROM flags WHERE signal_id = 'S13_purpose_upgrade'
+              AND au2 IN (SELECT au2 FROM ub) AND parcel_id IS NOT NULL
+              AND regexp_matches(reason, 'Зориулалт: (Гэр, орон сууцны хашааны газар|Амины орон сууц|Гэр бүлийн хэрэгцээний зуслангийн газар) →')) f
+        LEFT JOIN cz z USING (parcel_id) LEFT JOIN """ + ("cadastre_parcels" if have["cadastre"] else
+                                                          "(SELECT NULL::VARCHAR parcel_id, NULL::DOUBLE area_m2, NULL::VARCHAR landuse_desc, NULL::VARCHAR valid_from WHERE false)") +
+        """ c USING (parcel_id)
+        WHERE f.parcel_id NOT IN (SELECT parcel_id FROM parcel_details WHERE owner_is_entity)
+        ORDER BY cad_from DESC NULLS LAST, f.parcel_id""")
+    # rights: the citizen applicant may have been treated unfairly
+    rows["stuck"] = _rows(db, f"""
+        SELECT {cz_cols}, date_diff('day', CAST(app_registered AS DATE), DATE '{today}') waiting_days FROM cz
+        WHERE regexp_matches(app_status, '{STUCK_STATUS}') AND app_registered IS NOT NULL
+          AND date_diff('day', CAST(app_registered AS DATE), DATE '{today}') > {STUCK_DAYS}
+        ORDER BY app_registered""")
+    rows["same_day"] = _rows(db, f"""
+        WITH t AS (SELECT {cz_cols},
+                          CASE WHEN days_decision_after_app BETWEEN 0 AND {FAST_CITIZEN_DAYS} THEN 1 ELSE 0 END fast,
+                          CASE WHEN app_status ILIKE '%боломжгүй%' OR app_status ILIKE '%татгалз%' OR decision_date IS NULL
+                               THEN 1 ELSE 0 END slow
+                   FROM cz WHERE app_type ILIKE '%Шинээр газар эзэмших%' AND app_registered IS NOT NULL)
+        SELECT t.*, sum(fast) OVER w day_fast, sum(slow) OVER w day_slow, count(*) OVER w day_n
+        FROM t WINDOW w AS (PARTITION BY au2, app_registered) QUALIFY day_fast > 0 AND day_slow > 0
+        ORDER BY app_registered DESC, parcel_id""")
+    rows["refused"] = _rows(db, f"""SELECT {cz_cols} FROM cz
+        WHERE app_status ILIKE '%боломжгүй%' OR app_status ILIKE '%татгалз%' ORDER BY app_status_date DESC NULLS LAST""")
+    rows["registration_delay"] = _rows(db, f"""
+        SELECT {cz_cols}, date_diff('day', CAST(decision_date AS DATE), DATE '{today}') waiting_days FROM cz
+        WHERE app_status ILIKE '%Нотариат бүртгэх%' AND decision_date IS NOT NULL AND {grant}
+          AND date_diff('day', CAST(decision_date AS DATE), DATE '{today}') > {REGISTRATION_DELAY_DAYS}
+        ORDER BY decision_date""")
+    return rows
+
+
+def _citizen_realloc(db, have: dict) -> list[dict]:
+    """A parcel ended (or its application was refused) and at the same spot a new parcel went to a citizen within two
+    years: the citizen-side version of the pilot `reallocations`, for every Ulaanbaatar district."""
+    if not have["cadastre"]:
+        return []
+    return _rows(db, f"""
+        WITH y AS (
+            SELECT z.*, c.old_parcel_id FROM cz z JOIN cadastre_parcels c USING (parcel_id)
+            WHERE NOT z.bulk_day AND z.lat IS NOT NULL
+              AND z.app_status NOT ILIKE '%боломжгүй%' AND z.app_status NOT ILIKE '%татгалз%'
+              AND (regexp_matches(z.app_type, '{NEW_GRANT}') OR regexp_matches(z.app_type, '{PRIVATISE}'))),
+        x AS (
+            SELECT c.parcel_id, c.au2, c.valid_from, c.valid_till, c.lat, c.lon, d.app_registered,
+                   CASE WHEN d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%' THEN 'refused' ELSE 'ended' END x_kind
+            FROM cadastre_parcels c LEFT JOIN parcel_details d USING (parcel_id)
+            WHERE c.au2 IN (SELECT au2 FROM ub) AND c.lat IS NOT NULL
+              AND ((NOT c.is_current AND c.valid_till IS NOT NULL)
+                   OR d.app_status ILIKE '%боломжгүй%' OR d.app_status ILIKE '%татгалз%'))
+        SELECT y.parcel_id, y.au2, y.lat, y.lon, y.officer, y.app_type, y.app_status, y.app_registered, y.decision_date,
+               y.decision_no, y.area_m2, y.landuse_desc, y.cad_from, y.right_type, true crawled,
+               x.parcel_id related, x.valid_till x_till, y.cad_from y_from,
+               CASE WHEN x.x_kind = 'ended' THEN date_diff('day', CAST(x.valid_till AS DATE), CAST(y.cad_from AS DATE)) END gap_days
+        FROM x JOIN y ON y.au2 = x.au2 AND y.parcel_id <> x.parcel_id AND coalesce(y.old_parcel_id, '') <> x.parcel_id
+             AND y.lat BETWEEN x.lat - {CASE_PLACE_LAT} AND x.lat + {CASE_PLACE_LAT}
+             AND y.lon BETWEEN x.lon - {CASE_PLACE_LON} AND x.lon + {CASE_PLACE_LON}
+        WHERE (x.x_kind = 'ended' AND y.cad_from >= x.valid_from
+               AND date_diff('day', CAST(x.valid_till AS DATE), CAST(y.cad_from AS DATE)) BETWEEN {CASE_GAP_DAYS[0]} AND {CASE_GAP_DAYS[1]})
+           OR (x.x_kind = 'refused' AND y.cad_from > coalesce(x.app_registered, x.valid_from))
+        ORDER BY y.cad_from DESC, y.parcel_id""")
+
+
+@lru_cache(maxsize=2)
+def _citizen(stamp) -> dict:
+    have = available()
+    with D.connect() as db:
+        places = _rows(db, "SELECT au2, au2_name name FROM places WHERE au1 = ? ORDER BY au2", [UB_AU1])
+        raw = _citizen_rows(db, have)
+        coverage = {r["au2"]: r for r in _rows(db, """
+            SELECT u.au2, (SELECT count(*) FROM cz WHERE cz.au2 = u.au2) crawled_citizen,
+                   (SELECT count(DISTINCT officer) FROM cz WHERE cz.au2 = u.au2) officers,
+                   (SELECT count(*) FROM fam WHERE fam.au2 = u.au2) family_parcels
+            FROM ub u""")}
+    codes = [p["au2"] for p in places]
+    types, rows_by_key, officers = [], {}, {}
+    for n, (group, key) in enumerate(CITIZEN_TYPES, 1):
+        items, seen = [], set()
+        for r in raw.get(key, []):
+            if r.get("parcel_id") and (r["parcel_id"], r.get("related")) not in seen:
+                seen.add((r["parcel_id"], r.get("related")))
+                items.append({k: r[k] for k in CITIZEN_KEEP if r.get(k) is not None})
+        rows_by_key[key] = items
+        by_area = {c: len({r["parcel_id"] for r in items if r["au2"] == c}) for c in codes}
+        counted: dict[tuple, set] = {}
+        for r in items:
+            if r.get("officer"):
+                counted.setdefault((r["officer"], r["au2"]), set()).add(r["parcel_id"])
+                o = officers.setdefault((r["officer"], r["au2"]), {"name": r["officer"], "au2": r["au2"],
+                                                                   "parcels": set(), "law": set(), "by_key": {}})
+                o["parcels"].add(r["parcel_id"])
+                o["by_key"].setdefault(key, set()).add(r["parcel_id"])
+                if group == "law":
+                    o["law"].add(r["parcel_id"])
+        counted = {k: len(v) for k, v in counted.items()}
+        types.append({"n": n, "key": key, "group": group, "count": len({r["parcel_id"] for r in items}),
+                      "by_area": by_area, "with_officer": len({r["parcel_id"] for r in items if r.get("officer")}),
+                      "officers": [{"name": k[0], "au2": k[1], "count": v}
+                                   for k, v in sorted(counted.items(), key=lambda kv: (-kv[1], kv[0]))[:12]]})
+    # Distinct parcels: one parcel can show up under several types.
+    officer_rows = sorted(({"name": o["name"], "au2": o["au2"], "parcels": len(o["parcels"]), "law": len(o["law"]),
+                            "by_key": {k: len(v) for k, v in o["by_key"].items()}, "kinds": len(o["by_key"])}
+                           for o in officers.values()), key=lambda o: (-o["law"], -o["parcels"], o["name"]))
+    by_parcel: dict[str, list] = {}
+    for key, items in rows_by_key.items():
+        for r in items:
+            by_parcel.setdefault(r["parcel_id"], []).append((key, r))
+            if r.get("related"):
+                by_parcel.setdefault(r["related"], []).append((key, r))
+    return {"areas": places, "datasets": have, "types": types, "officers": officer_rows, "coverage": coverage,
+            "criteria": {"limit_m2": CITIZEN_LIMIT_M2, "oversize_factor": OVERSIZE_FACTOR, "law_start": LAW_START,
+                         "flip_days": FLIP_DAYS, "fast_days": FAST_DAYS, "stuck_days": STUCK_DAYS,
+                         "bulk_day": BULK_DAY, "registration_delay_days": REGISTRATION_DELAY_DAYS},
+            "_rows": rows_by_key, "_by_parcel": by_parcel}
+
+
+def _citizen_data() -> dict:
+    return _citizen(D.etag("citizen"))
+
+
+def citizen(db, key: str | None = None, au2: str | None = None) -> dict:
+    """Summary of every type (counts per district, officers), or with `key` the rows of one type."""
+    data = _citizen_data()
+    if not key:
+        return {k: v for k, v in data.items() if not k.startswith("_")} | {"generated_at": D.manifest().get("generated_at")}
+    n = next(t["n"] for t in data["types"] if t["key"] == key)
+    rows = [r for r in data["_rows"][key] if not au2 or r["au2"] == au2]
+    return {"key": key, "n": n, "au2": au2, "total": len(rows), "rows": rows[:MAX_CITIZEN_ROWS]}
+
+
+def _citizen_brief(key: str, r: dict) -> dict:
+    n = next(i for i, (_, k) in enumerate(CITIZEN_TYPES, 1) if k == key)
+    return {"scheme": "citizen", "n": n, "key": key, **r}
+
+
+def citizen_for_parcels(ids) -> list[dict]:
+    data, out, seen = _citizen_data(), [], set()
+    for pid in ids:
+        for key, r in data["_by_parcel"].get(pid, []):
+            if (key, r["parcel_id"], r.get("related")) not in seen:
+                seen.add((key, r["parcel_id"], r.get("related")))
+                out.append(_citizen_brief(key, r))
+    return sorted(out, key=lambda v: (v["n"], v["parcel_id"]))
+
+
+def citizen_for_officer(name: str, au2: str) -> list[dict]:
+    data = _citizen_data()
+    return [_citizen_brief(key, r) for key, items in data["_rows"].items() for r in items
+            if r.get("officer") == name and r["au2"] == au2][:MAX_VIOLATION_ROWS * 2]
